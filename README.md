@@ -120,6 +120,19 @@ flowchart LR
 
 ---
 
+## Runtime Superpowers (Earned by the Architecture)
+
+Because Layer 1 owns the state arenas, clocks, PRNG, and wires, advanced robotics workflows come built-in with zero plugin boilerplate:
+
+- **Bit-for-Bit Deterministic Replay & Boundary Replay:** Virtual-clock barrier scheduler (`--replay --seed`) reproduces runs identically. Non-deterministic hardware/GPU/ML plugins are isolated via self-describing `.ccclg` Boundary Replay (`--record-log` / `--replay-log`).
+- **Zero-Serialization Save/Load & Instant Rewind:** `CCC_MEM_STATIC_ONLY` state lives in a Layer 1-owned arena, so `--save-at-tick`, `--load-snapshot`, and ring-buffer `--rewind` work via raw arena snapshots (with optional `save_state`/`load_state` hooks for Tier-2 heap plugins).
+- **Live In-Place Hot-Reload:** `--hot-reload <id> <new.so> <tick>` runs the full pre-`dlopen` ELF/ABI/signature gatekeeper on the replacement `.so` and swaps it live while preserving the plugin's Tier-1 state arena.
+- **Flight-Recorder `.blackbox` Crash Bundles:** Async-signal-safe `SIGSEGV`/`SIGABRT`/`SIGFPE`/`SIGBUS` handler writes a single-file `.blackbox` (base snapshot + recent input ring + embedded Lua topology + plugin SHA-256 manifest) for offline `--replay-blackbox` reproduction.
+- **Fault Tolerance & Zero-Import Wire-Tap:** Per-plugin `deadline = { max_tick_ms = ... }` watchdogs atomically switch to `fallback` wires; `fault_inject` drops/freezes packets at the wire level; `CAP_WIRE_TAP` captures every raw packet without importing a single Layer 2 contract.
+- **Static MCU RTOS Codegen:** `--emit-rtos-c --rtos-target baremetal|freertos|zephyr` + `ccc_add_rtos_sealed_plugin` compiles the exact same topology into standalone C99 + `ld -r`/`objcopy`-sealed `.o` objects (zero `dlopen`, zero Lua, zero heap).
+
+---
+
 ## 30-Second Taste
 
 ### 1. Define a Flat Layer 2 Contract (`contracts/sensor_svc.idl`)

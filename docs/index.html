@@ -575,6 +575,48 @@
     </div>
   </section>
 
+  <!-- Runtime Superpowers -->
+  <section id="features">
+    <div class="container">
+      <div class="sec-eyebrow">Runtime Superpowers</div>
+      <h2>What strict isolation unlocks for free</h2>
+      <p class="sec-lead">
+        Because Layer 1 owns plugin state arenas, virtual clocks, PRNGs, and wires, capabilities that usually take months of custom tooling work out of the box.
+      </p>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-num">DETERMINISM</div>
+          <h3>Deterministic &amp; Boundary Replay</h3>
+          <p>
+            Virtual-clock barrier scheduling (<code>--replay --seed</code>) reproduces runs bit-for-bit. Non-deterministic hardware, GPU, or ML plugins are isolated via self-describing <code>.ccclg</code> Boundary Replay (<code>--record-log</code> / <code>--replay-log</code>).
+          </p>
+        </div>
+        <div class="card">
+          <div class="card-num">STATE MANAGEMENT</div>
+          <h3>Zero-Serialization Save/Load &amp; Instant Rewind</h3>
+          <p>
+            Tier-1 <code>CCC_MEM_STATIC_ONLY</code> state lives in a Layer 1-owned arena, enabling raw <code>--save-at-tick</code> / <code>--load-snapshot</code> checkpoints and instant ring-buffer <code>--rewind</code> with zero serialization code (plus optional hooks for Tier-2 heap plugins).
+          </p>
+        </div>
+        <div class="card">
+          <div class="card-num">LIVE UPDATES</div>
+          <h3>In-Place Hot-Reload (Shadow Swap)</h3>
+          <p>
+            <code>--hot-reload</code> runs the full pre-<code>dlopen</code> ELF, ABI, and Ed25519 gatekeeper on a replacement <code>.so</code> and swaps it in-place while preserving the live Tier-1 arena state.
+          </p>
+        </div>
+        <div class="card">
+          <div class="card-num">DIAGNOSTICS &amp; SAFETY</div>
+          <h3>.blackbox Crash Bundles, Watchdogs &amp; Wire-Tap</h3>
+          <p>
+            Async-signal-safe crash handler writes a single-file <code>.blackbox</code> bundle for offline <code>--replay-blackbox</code>. Deadline watchdogs atomically switch to <code>fallback</code> wires, <code>fault_inject</code> tests resilience, and <code>CAP_WIRE_TAP</code> records all packets with zero Layer 2 imports.
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <!-- 30-Second Code Taste -->
   <section id="code">
     <div class="container">
