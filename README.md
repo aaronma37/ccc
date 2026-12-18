@@ -108,3 +108,4 @@ ccc_add_plugin(ping_node SOURCES src/ping_node.cpp CONTRACTS ping)
 - [SPEC.md](SPEC.md) — Full architectural specification
 # ccc
 # ccc
+# ccc
