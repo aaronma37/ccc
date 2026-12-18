@@ -1,0 +1,22 @@
+// Multi-Method Push Functional Interface Contract: Robot Command Channel
+contract RobotCmd @ v1 {
+    opaque CmdHandle;
+
+    data VelocityCmd {
+        seq: u32;
+        linear_mps: f32;
+        angular_rps: f32;
+    }
+
+    data LedCmd {
+        seq: u32;
+        r: u8;
+        g: u8;
+        b: u8;
+    }
+
+    interface IRobotCmd {
+        fn set_velocity(self: CmdHandle, cmd: VelocityCmd) -> bool;
+        fn set_led(self: CmdHandle, cmd: LedCmd) -> bool;
+    }
+}

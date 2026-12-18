@@ -1,0 +1,6 @@
+contract BadRawBytes {
+    opaque H;
+    interface ITunnel {
+        fn send(self: H, raw: []const u8) -> bool;
+    }
+}

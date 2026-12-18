@@ -1,0 +1,15 @@
+// Functional Interface Contract: 2D Pose/Range Sensor
+contract SensorSvc @ v1 {
+    opaque SensorHandle;
+
+    data Scan2D {
+        stamp: TimestampNs;
+        seq: u32;
+        pos: Vec3f;
+        heading_rad: f32;
+    }
+
+    interface ISensor2D {
+        fn sample(self: SensorHandle, out_scan: mut Scan2D) -> bool;
+    }
+}

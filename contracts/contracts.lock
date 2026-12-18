@@ -1,0 +1,12 @@
+# ccc Layer 2 Contract Immutability Lockfile
+# Format: <ContractName> <version> <canonical_ast_sha256>
+# Modifying an existing locked contract in place fails ccc_idl compilation immediately.
+PointCloud    v1 3e3afd9911edf50bae3264a679c3bc9f82941d1e3d53c066557323cfc51f2d73
+PointCloud    v2 2e7e9ee89cd7d0db6c58782dc61cfc6c929de1a3339027f48c26badcdbb28f0a
+Imu           v1 7f5cf02baf869b44e4f6e3440001ba6c21feee78b9b6b50d2881b1e86ccb64bc
+Imu           v2 f33127afb636c55824f418f98fbeb9ceaf4cb9516199d5d05362b3fafd0e0266
+RobotState    v1 234abb7f1b720ed9923cbb138b89e3943667406dc5d5351694bcce4fdf3accd2
+SensorSvc     v1 579f4daca9909f9855e0a2c1dd7959b6a0f6f57732e12922c8313f40e32e781d
+ControllerSvc v1 ba4932aa66caff652d2ee8653135fe689d4fd059e3657eace4a81516fff74c65
+ActuatorSvc   v1 441a14714bb40d5d7aa1dd39585284b95d19b19e0289d659bd955ad48f932c69
+RobotCmd      v1 8cb56de784ec1aa5566c1797a86bdd6e0d81c543d8223dfe4811239e73037a72

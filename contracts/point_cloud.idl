@@ -1,0 +1,23 @@
+// Layer 2 Contract: PointCloud
+// Strictly flat: zero imports, fixed-layout POD structs, typed opaque handle.
+contract PointCloud @ v1 {
+    opaque BufferHandle;
+
+    data Point3D {
+        x: f32;
+        y: f32;
+        z: f32;
+        intensity: f32;
+    }
+
+    data PointCloudFrame {
+        timestamp_ns: u64;
+        frame_id: u32;
+        count: u32;
+        points: Point3D[32];
+    }
+
+    interface IPointFilter {
+        fn filter(self: BufferHandle, input: []const Point3D, output: []Point3D, threshold: f32) -> u32;
+    }
+}

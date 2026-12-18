@@ -1,0 +1,19 @@
+// Functional Interface Contract: 2D Motor Actuator
+contract ActuatorSvc @ v1 {
+    opaque ActuatorHandle;
+
+    data MotorCmd {
+        linear_mps: f32;
+        angular_rps: f32;
+        dt_sec: f32;
+    }
+
+    data ActuatorState {
+        pos: Vec3f;
+        yaw_rad: f32;
+    }
+
+    interface IMotorActuator {
+        fn apply(self: ActuatorHandle, cmd: MotorCmd, out_state: mut ActuatorState) -> bool;
+    }
+}

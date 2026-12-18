@@ -1,0 +1,7 @@
+contract Ping @ v1 {
+    data PingMsg {
+        stamp: TimestampNs;
+        seq: u32;
+        pos: Vec3f;
+    }
+}

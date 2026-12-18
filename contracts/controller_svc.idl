@@ -1,0 +1,18 @@
+// Functional Interface Contract: 2D Waypoint Controller
+contract ControllerSvc @ v1 {
+    opaque ControllerHandle;
+
+    data Pose2D {
+        pos: Vec3f;
+        heading_rad: f32;
+    }
+
+    data DriveCmd {
+        linear_mps: f32;
+        angular_rps: f32;
+    }
+
+    interface IWaypointController {
+        fn compute(self: ControllerHandle, pose: Pose2D, out_cmd: mut DriveCmd) -> bool;
+    }
+}

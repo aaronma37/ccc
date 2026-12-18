@@ -1,0 +1,5 @@
+contract BadVoidPtr {
+    data Tunnel {
+        payload: void*;
+    }
+}

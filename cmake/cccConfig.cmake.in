@@ -1,0 +1,6 @@
+@PACKAGE_INIT@
+
+include("${CMAKE_CURRENT_LIST_DIR}/cccTargets.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/ccc.cmake")
+
+check_required_components(ccc)

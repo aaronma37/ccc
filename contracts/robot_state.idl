@@ -1,0 +1,16 @@
+// Functional Interface Contract: Robot Telemetry Sink (with POD payload for async bridges)
+contract RobotState @ v1 {
+    opaque TelemetryHandle;
+
+    data RobotOdom {
+        stamp: TimestampNs;
+        seq: u32;
+        pos: Vec3f;
+        orient: Quatf;
+        vel: Vec3f;
+    }
+
+    interface ITelemetrySink {
+        fn on_odom(self: TelemetryHandle, odom: RobotOdom) -> bool;
+    }
+}

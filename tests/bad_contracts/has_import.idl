@@ -1,0 +1,5 @@
+import PointCloud;
+
+contract BadImport {
+    data Foo { x: f32; }
+}

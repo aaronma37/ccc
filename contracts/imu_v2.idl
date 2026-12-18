@@ -1,0 +1,11 @@
+// Layer 2 Contract: Imu @ v2 (adds temperature_c field)
+contract Imu @ v2 {
+    data ImuSample {
+        timestamp_ns: u64;
+        seq: u32;
+        ax: f32;
+        ay: f32;
+        az: f32;
+        temperature_c: f32;
+    }
+}

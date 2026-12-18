@@ -1,0 +1,10 @@
+// Layer 2 Contract: Imu @ v1
+contract Imu @ v1 {
+    data ImuSample {
+        timestamp_ns: u64;
+        seq: u32;
+        ax: f32;
+        ay: f32;
+        az: f32;
+    }
+}

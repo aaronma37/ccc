@@ -1,0 +1,29 @@
+// Layer 2 Contract: PointCloud @ v2
+// Adds IPointCloudSink functional interface so domain plugins communicate purely
+// via functional interfaces on shared threads and auto-generated tx/rx async bridges
+// across threads (zero raw InPort/OutPort polling in domain logic).
+contract PointCloud @ v2 {
+    opaque BufferHandle;
+
+    data Point3D {
+        x: f32;
+        y: f32;
+        z: f32;
+        intensity: f32;
+    }
+
+    data PointCloudFrame {
+        timestamp_ns: u64;
+        frame_id: u32;
+        count: u32;
+        points: Point3D[32];
+    }
+
+    interface IPointFilter {
+        fn filter(self: BufferHandle, input: []const Point3D, output: []Point3D, threshold: f32) -> u32;
+    }
+
+    interface IPointCloudSink {
+        fn on_cloud(self: BufferHandle, frame: PointCloudFrame) -> bool;
+    }
+}
