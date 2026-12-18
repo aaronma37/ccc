@@ -32,7 +32,10 @@ Layer 1.5: Built-in Primitives     — Frozen POD value types: TimestampNs, Vec3
 Layer 1: Core Host & Gatekeeper    — ELF/ABI/sig verifier, SPSC queues, replay, snapshots, RTOS codegen
 ```
 
-- **Layer 2 flatness:** Contracts cannot `import` other contracts. Each contract is self-contained and versioned (`contract Foo @ v1`).
+- **No sideways or upward dependencies:**
+  - **Layer 2 → Layer 2 is forbidden:** Contracts cannot `import` other contracts (nor use `void*` or raw `[]u8` byte tunneling). Each contract is flat, self-contained, and versioned (`contract Foo @ v1`).
+  - **Layer 3 → Layer 3 is forbidden:** Plugins are CMake `MODULE` targets with zero public headers and cannot link against other plugins. All static dependencies are hidden (`--exclude-libs,ALL`).
+  - **Leaf → Leaf is forbidden:** Depth-1 Leaf Libraries (`ccc_add_leaf_lib`) accept no `DEPS` argument and are CI-verified via `ccc_host --verify-leaf` to have zero external dependencies, zero heap, and ≤256 KB footprint.
 - **Pre-`dlopen` ELF Gatekeeper:** Before `dlopen(RTLD_LOCAL)` is ever called, Layer 1 inspects `.ccc_meta`, `core_api_sha256`, `.text + .rodata` size caps, `.dynsym` exports (only `plugin_describe`), `DT_NEEDED` allowlists, and `UND` imports against declared memory/determinism tiers and capabilities.
 
 ---

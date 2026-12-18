@@ -423,6 +423,52 @@
         </svg>
       </div>
 
+      <!-- Dependency Laws Table -->
+      <div style="margin-bottom: 28px;">
+        <table class="gate-table">
+          <thead>
+            <tr>
+              <th>Layer</th>
+              <th>Allowed Dependencies</th>
+              <th>Strictly Forbidden (No Sideways Edges)</th>
+              <th>Enforced By</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Layer 4 (<code>.lua</code>)</td>
+              <td>Layer 1 schema &amp; plugin paths</td>
+              <td><code>os</code>, <code>io</code>, <code>require</code>, <code>dofile</code>, runtime execution</td>
+              <td>Stripped Lua 5.1 sandbox (closed before tick 0)</td>
+            </tr>
+            <tr>
+              <td>Layer 3 (Plugins)</td>
+              <td>Layer 1 ABI, Layer 2 contracts, private Leaf Libs</td>
+              <td><strong>Layer 3 → Layer 3</strong> (no plugin linking, zero public headers)</td>
+              <td>CMake <code>MODULE</code> + <code>--exclude-libs,ALL</code> + ELF gatekeeper</td>
+            </tr>
+            <tr>
+              <td>Depth-1 Leaf Libs</td>
+              <td>Standard C / math headers only</td>
+              <td><strong>Leaf → Leaf</strong>, 3rd-party libs, dynamic heap, &gt;256 KB</td>
+              <td><code>ccc_add_leaf_lib</code> (no <code>DEPS</code>) + <code>--verify-leaf</code></td>
+            </tr>
+            <tr>
+              <td>Layer 2 (<code>.idl</code>)</td>
+              <td>Layer 1.5 frozen primitives only</td>
+              <td><strong>Layer 2 → Layer 2</strong> (<code>import</code> banned), <code>void*</code>, raw <code>[]u8</code></td>
+              <td><code>ccc_idl</code> compiler + <code>contracts.lock</code> SHA-256</td>
+            </tr>
+            <tr>
+              <td>Layer 1 (Host)</td>
+              <td>C++20 stdlib, boot-only Lua 5.1, opt. OpenSSL</td>
+              <td>Any Layer 3 headers or concrete plugin types</td>
+              <td>Strict C-ABI <code>plugin_describe</code> boundary</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
       <!-- Figure 2: Same-Thread Vtables vs Cross-Thread Auto-Bridges -->
       <div class="figure-box">
         <div class="figure-title">

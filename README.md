@@ -57,6 +57,16 @@ flowchart TB
     L1 -->|"verifies ELF & loads"| L3
 ```
 
+**The Dependency Laws (no sideways or upward edges):**
+
+| Layer | Can Depend On | Strictly Forbidden | Enforced By |
+|---|---|---|---|
+| **Layer 4 (`.lua`)** | Layer 1 schema & Layer 3 `.so` paths | `os`, `io`, `require`, `dofile`, network/FS | Stripped Lua 5.1 sandbox (closed before tick 0) |
+| **Layer 3 (Plugins)** | Layer 1 ABI, Layer 2 contracts, private Depth-1 leaf libs | **Layer 3 → Layer 3** (no plugin-to-plugin linking, no public headers) | CMake `MODULE` targets + `--exclude-libs,ALL` + ELF `.dynsym` gatekeeper |
+| **Depth-1 Leaf Libs (`.a`)** | Standard C/math headers only | **Leaf → Leaf**, 3rd-party libs, dynamic heap, >256 KB | `ccc_add_leaf_lib` (no `DEPS` arg) + `ccc_host --verify-leaf` in CI |
+| **Layer 2 (`.idl`)** | Layer 1.5 frozen primitives only | **Layer 2 → Layer 2** (`import` forbidden), `void*`, raw `[]u8` | `ccc_idl` compiler + `contracts.lock` SHA-256 |
+| **Layer 1 (`ccc_host`)** | C++20 stdlib, Lua 5.1 (boot-only), optional OpenSSL | Any Layer 3 plugin headers or concrete implementations | Strict C-ABI `plugin_describe` boundary |
+
 ### Same-Thread Vtables vs. Cross-Thread Auto-Bridges
 
 Domain plugins only ever call or implement functional interfaces. Moving a plugin to another thread requires **zero C++ changes** — just add `bridge = "..."` in Layer 4:
