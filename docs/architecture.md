@@ -37,6 +37,10 @@ Layer 1: Core Host & Gatekeeper    — ELF/ABI/sig verifier, SPSC queues, replay
   - **Layer 3 → Layer 3 is forbidden:** Plugins are CMake `MODULE` targets with zero public headers and cannot link against other plugins. All static dependencies are hidden (`--exclude-libs,ALL`).
   - **Leaf → Leaf is forbidden:** Depth-1 Leaf Libraries (`ccc_add_leaf_lib`) accept no `DEPS` argument and are CI-verified via `ccc_host --verify-leaf` to have zero external dependencies, zero heap, and ≤256 KB footprint.
 - **Pre-`dlopen` ELF Gatekeeper:** Before `dlopen(RTLD_LOCAL)` is ever called, Layer 1 inspects `.ccc_meta`, `core_api_sha256`, `.text + .rodata` size caps, `.dynsym` exports (only `plugin_describe`), `DT_NEEDED` allowlists, and `UND` imports against declared memory/determinism tiers and capabilities.
+- **Implications — Independent Pinning, Coexistence & Explicit Versioning:**
+  - **Layer 2, 3, and 4 each pin independently:** Layer 2 pins immutable contract AST SHA-256 hashes in `contracts.lock`; Layer 3 pins private static libraries (symbol-hidden) plus `core_api_sha256`; Layer 4 pins the deployed plugin set and version policies.
+  - **Side-by-side coexistence:** Multiple contract versions (`Imu@v1` + `Imu@v2`) and conflicting private static library versions can run simultaneously on the same thread without symbol or header collisions.
+  - **Explicit lifecycle without flag-day rewrites:** In-place edits to locked contracts fail `ccc_idl --lock` in CI. Breaking changes must bump the version (`v2`), migrate incrementally via stateless adapter plugins, warn via `deprecate`, and enforce cutoffs via `min_version`.
 
 ---
 

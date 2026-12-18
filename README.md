@@ -67,6 +67,11 @@ flowchart TB
 | **Layer 2 (`.idl`)** | Layer 1.5 frozen primitives only | **Layer 2 → Layer 2** (`import` forbidden), `void*`, raw `[]u8` | `ccc_idl` compiler + `contracts.lock` SHA-256 |
 | **Layer 1 (`ccc_host`)** | C++20 stdlib, Lua 5.1 (boot-only), optional OpenSSL | Any Layer 3 plugin headers or concrete implementations | Strict C-ABI `plugin_describe` boundary |
 
+**What this unlocks — Pinning, Coexistence & Explicit Versioning:**
+- **Every layer pins independently:** Layer 2 pins contract ASTs in `contracts.lock` (SHA-256); Layer 3 pins private static libs (hidden via `--exclude-libs,ALL`) and bakes `core_api_sha256` + contract hashes into `.ccc_meta`; Layer 4 pins the deployed plugin set, Ed25519 signatures, and version policies.
+- **Different versions coexist side-by-side:** Because there are no transitive contract imports or plugin-to-plugin links, `Imu@v1` and `Imu@v2` — or two plugins embedding conflicting versions of the same static library — run cleanly on the exact same thread.
+- **No silent ABI edits, no flag-day rewrites:** Mutating a locked `*_v1.idl` in place fails CI immediately. Breaking changes become `*_v2.idl`, bridged gradually with stateless adapter plugins (`imu_v1_to_v2.so`), warned via Layer 4 `deprecate = { { "Imu", "v1" } }`, and sunset via `min_version = { { "Imu", "v2" } }`.
+
 ### Same-Thread Vtables vs. Cross-Thread Auto-Bridges
 
 Domain plugins only ever call or implement functional interfaces. Moving a plugin to another thread requires **zero C++ changes** — just add `bridge = "..."` in Layer 4:

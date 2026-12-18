@@ -469,6 +469,24 @@
         </table>
       </div>
 
+      <!-- Implications: Pinning & Versioning -->
+      <div class="grid-2" style="margin-bottom: 28px;">
+        <div class="card">
+          <div class="card-num">IMPLICATION 01 / INDEPENDENT PINNING</div>
+          <h3>Layer 2, 3, and 4 each pin their own deps</h3>
+          <p>
+            Layer 2 pins contract ASTs in <code>contracts.lock</code> (SHA-256). Layer 3 pins private static libraries (hidden via <code>--exclude-libs,ALL</code>) and bakes <code>core_api_sha256</code> into <code>.ccc_meta</code>. Layer 4 pins the exact plugin binaries, Ed25519 signatures, and version policies for each deployment.
+          </p>
+        </div>
+        <div class="card">
+          <div class="card-num">IMPLICATION 02 / COEXISTENCE &amp; SUNSET</div>
+          <h3>Different versions run side-by-side — no flag-day rewrites</h3>
+          <p>
+            Because there are no sideways edges, <code>Imu@v1</code> and <code>Imu@v2</code> (or conflicting static lib versions) coexist on the same thread. In-place edits to locked IDLs fail CI; breaking changes become <code>v2</code>, bridged via stateless adapters, warned with <code>deprecate</code>, and enforced with <code>min_version</code>.
+          </p>
+        </div>
+      </div>
+
       <!-- Figure 2: Same-Thread Vtables vs Cross-Thread Auto-Bridges -->
       <div class="figure-box">
         <div class="figure-title">
