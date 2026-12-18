@@ -150,6 +150,20 @@ Because Layer 1 owns the state arenas, clocks, PRNG, and wires, advanced robotic
 
 ---
 
+## How `ccc` Compares
+
+| Dimension | **ccc** | **ROS 2** | **F Prime (`F'` / FPP)** | **AUTOSAR (Classic / Adaptive)** |
+|---|---|---|---|---|
+| **Core Mental Model** | Functional C-ABI interfaces (`~1–2 ns` vtables) + explicit cross-thread SPSC bridges | Distributed pub/sub DDS nodes (opt-in intra-process) | Typed component ports (`passive` / `queued` / `active`) via FPP | Standardized ECU components + generated RTE |
+| **Binary & Dep Isolation** | Strict: zero public headers, zero plugin-to-plugin linking, flat zero-import IDL, hidden static libs | Header & shared-library coupling across workspace | Single statically linked C++ flight binary | Heavy vendor tooling; strict RTE boundaries |
+| **Pre-Load Gatekeeper** | Pre-`dlopen` ELF/ABI/`UND`/Ed25519 verifier + per-thread `seccomp-bpf` | None built-in (relies on OS/containers) | Static compile-time checks (no dynamic plugins) | Vendor safety-qualified toolchains & OS partitions |
+| **Replay & Snapshots** | Virtual-clock `--replay`, Boundary Replay, zero-ser arena save/load, `--rewind`, `.blackbox` | `rosbag2` record/playback (`/clock`) | Ground-system (GDS) telemetry & commanding | External HIL / trace tooling |
+| **Live Hot-Reload** | `--hot-reload` (ELF-gated, preserves Tier-1 arena) | Restart node / lifecycle manager | Rebuild & reflash | ECU OTA reflash |
+| **Linux → MCU Path** | Same plugins + Lua table → Linux `.so` or static FreeRTOS/Zephyr C99 (0 Lua, 0 heap) | Separate `micro-ROS` stack | Flight-proven C++ on Linux & MCUs | Separate Classic (MCU) vs. Adaptive (POSIX) stacks |
+| **Best Fit** | Multi-repo teams needing hard ABI/dep isolation, deterministic replay & Linux→MCU parity | Rich off-the-shelf ecosystem (Nav2, MoveIt, drivers) | NASA-heritage spaceflight software & GDS workflows | Automotive ISO 26262 OEM supply chains |
+
+---
+
 ## 30-Second Taste
 
 ### 1. Define a Flat Layer 2 Contract (`contracts/sensor_svc.idl`)

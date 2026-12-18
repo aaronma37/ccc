@@ -278,6 +278,7 @@
         <a href="#philosophy">Philosophy</a>
         <a href="#architecture">Architecture</a>
         <a href="#deployment">CI &amp; Security</a>
+        <a href="#compare">Compare</a>
         <a href="#code">30s Taste</a>
         <a href="#quickstart">Quick Start</a>
         <a href="https://github.com/aaronma37/ccc">GitHub ↗</a>
@@ -691,6 +692,82 @@
             Isolate <code>CCC_DET_NON_DETERMINISTIC</code> GPU/display plugins (<code>CAP_VULKAN_COMPUTE</code>) on an <code>allow_heap = true</code> background thread fed by an auto-generated <code>overwrite_oldest</code> SPSC bridge — swap a headless logger for a live OpenGL/Vulkan 3D visualizer in one Layer 4 line without touching deterministic physics.
           </p>
         </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Comparison -->
+  <section id="compare">
+    <div class="container">
+      <div class="sec-eyebrow">Comparison</div>
+      <h2>How ccc compares to similar architectures</h2>
+      <p class="sec-lead">
+        Each framework optimizes for a different trade-off. ccc focuses on hard binary/dependency isolation, functional interfaces over pub/sub, and single-topology Linux-to-MCU deployment.
+      </p>
+
+      <div style="overflow-x: auto;">
+        <table class="gate-table">
+          <thead>
+            <tr>
+              <th>Dimension</th>
+              <th>ccc</th>
+              <th>ROS 2</th>
+              <th>F Prime (F&prime; / FPP)</th>
+              <th>AUTOSAR</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Core Mental Model</td>
+              <td><strong>Functional C-ABI interfaces</strong> (~1–2 ns vtables) + explicit cross-thread SPSC bridges</td>
+              <td>Distributed pub/sub DDS nodes (opt-in intra-process)</td>
+              <td>Typed component ports (passive / queued / active) via FPP</td>
+              <td>Standardized ECU components + generated RTE</td>
+            </tr>
+            <tr>
+              <td>Binary &amp; Dep Isolation</td>
+              <td><strong>Strict:</strong> 0 public headers, 0 plugin links, flat zero-import IDL, hidden static libs</td>
+              <td>Header &amp; shared-library coupling across workspace</td>
+              <td>Single statically linked C++ flight binary</td>
+              <td>Heavy vendor tooling; strict RTE boundaries</td>
+            </tr>
+            <tr>
+              <td>Pre-Load Gatekeeper</td>
+              <td><strong>Pre-<code>dlopen</code> ELF/ABI/<code>UND</code>/Ed25519</strong> verifier + per-thread <code>seccomp-bpf</code></td>
+              <td>None built-in (OS / container level)</td>
+              <td>Static compile-time checks (no dynamic plugins)</td>
+              <td>Safety-qualified toolchains &amp; OS partitions</td>
+            </tr>
+            <tr>
+              <td>Replay &amp; Snapshots</td>
+              <td>Virtual-clock <code>--replay</code>, Boundary Replay, zero-ser arena save/load, <code>--rewind</code>, <code>.blackbox</code></td>
+              <td><code>rosbag2</code> record/playback (<code>/clock</code>)</td>
+              <td>Ground-system (GDS) telemetry &amp; commanding</td>
+              <td>External HIL / trace tooling</td>
+            </tr>
+            <tr>
+              <td>Live Hot-Reload</td>
+              <td><code>--hot-reload</code> (ELF-gated, preserves Tier-1 arena)</td>
+              <td>Restart node / lifecycle manager</td>
+              <td>Rebuild &amp; reflash</td>
+              <td>ECU OTA reflash</td>
+            </tr>
+            <tr>
+              <td>Linux → MCU Path</td>
+              <td>Same plugins + Lua table → Linux <code>.so</code> or static FreeRTOS / Zephyr C99 (0 Lua, 0 heap)</td>
+              <td>Separate <code>micro-ROS</code> stack</td>
+              <td>Flight-proven C++ on Linux &amp; MCUs</td>
+              <td>Separate Classic (MCU) vs. Adaptive (POSIX)</td>
+            </tr>
+            <tr>
+              <td>Best Fit</td>
+              <td>Multi-repo teams needing hard ABI/dep isolation, deterministic replay &amp; Linux→MCU parity</td>
+              <td>Broad ecosystem (Nav2, MoveIt, off-the-shelf drivers)</td>
+              <td>NASA-heritage spaceflight &amp; GDS workflows</td>
+              <td>Automotive ISO 26262 OEM supply chains</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </div>
   </section>
