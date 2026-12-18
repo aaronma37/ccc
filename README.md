@@ -139,7 +139,7 @@ flowchart LR
 
 Because Layer 1 owns the state arenas, clocks, PRNG, and wires, advanced robotics workflows come built-in with zero plugin boilerplate:
 
-- **Bit-for-Bit Deterministic Replay & Boundary Replay:** Virtual-clock barrier scheduler (`--replay --seed`) reproduces runs identically. Non-deterministic hardware/GPU/ML plugins are isolated via self-describing `.ccclg` Boundary Replay (`--record-log` / `--replay-log`).
+- **Faster-Than-Real-Time Deterministic & Boundary Replay:** Virtual-clock barrier scheduler (`--replay --seed`) runs unthrottled (faster than real time for CI/Monte Carlo sweeps, or paced via `--replay-pace-ms` for live visualization) and reproduces runs bit-for-bit. Non-deterministic hardware/GPU/ML plugins are isolated via self-describing `.ccclg` Boundary Replay (`--record-log` / `--replay-log`, raw `memcpy` at runtime, offline-decodable with zero third-party deps).
 - **Zero-Serialization Save/Load & Instant Rewind:** `CCC_MEM_STATIC_ONLY` state lives in a Layer 1-owned arena, so `--save-at-tick`, `--load-snapshot`, and ring-buffer `--rewind` work via raw arena snapshots (with optional `save_state`/`load_state` hooks for Tier-2 heap plugins).
 - **Live In-Place Hot-Reload:** `--hot-reload <id> <new.so> <tick>` runs the full pre-`dlopen` ELF/ABI/signature gatekeeper on the replacement `.so` and swaps it live while preserving the plugin's Tier-1 state arena.
 - **Flight-Recorder `.blackbox` Crash Bundles:** Async-signal-safe `SIGSEGV`/`SIGABRT`/`SIGFPE`/`SIGBUS` handler writes a single-file `.blackbox` (base snapshot + recent input ring + embedded Lua topology + plugin SHA-256 manifest) for offline `--replay-blackbox` reproduction.
@@ -157,9 +157,10 @@ Because Layer 1 owns the state arenas, clocks, PRNG, and wires, advanced robotic
 | **Core Mental Model** | Functional C-ABI interfaces (`~1–2 ns` vtables) + explicit cross-thread SPSC bridges | Distributed pub/sub DDS nodes (opt-in intra-process) | Typed component ports (`passive` / `queued` / `active`) via FPP | Standardized ECU components + generated RTE |
 | **Binary & Dep Isolation** | Strict: zero public headers, zero plugin-to-plugin linking, flat zero-import IDL, hidden static libs | Header & shared-library coupling across workspace | Single statically linked C++ flight binary | Heavy vendor tooling; strict RTE boundaries |
 | **Pre-Load Gatekeeper** | Pre-`dlopen` ELF/ABI/`UND`/Ed25519 verifier + per-thread `seccomp-bpf` | None built-in (relies on OS/containers) | Static compile-time checks (no dynamic plugins) | Vendor safety-qualified toolchains & OS partitions |
-| **Replay & Snapshots** | Virtual-clock `--replay`, Boundary Replay, zero-ser arena save/load, `--rewind`, `.blackbox` | `rosbag2` record/playback (`/clock`) | Ground-system (GDS) telemetry & commanding | External HIL / trace tooling |
+| **Replay & Simulation** | Faster-than-real-time virtual-clock `--replay`, Boundary Replay, zero-ser arena save/load, `--rewind`, `.blackbox` | `rosbag2` record/playback (`/clock`) | Ground-system (GDS) telemetry & commanding | External HIL / trace tooling |
 | **Live Hot-Reload** | `--hot-reload` (ELF-gated, preserves Tier-1 arena) | Restart node / lifecycle manager | Rebuild & reflash | ECU OTA reflash |
-| **Linux → MCU Path** | Same plugins + Lua table → Linux `.so` or static FreeRTOS/Zephyr C99 (0 Lua, 0 heap) | Separate `micro-ROS` stack | Flight-proven C++ on Linux & MCUs | Separate Classic (MCU) vs. Adaptive (POSIX) stacks |
+| **Languages** | C, C++, Rust, Zig (pure C99 ABI + single `plugin_describe`) | C++, Python (client libs) | C++ (FPP codegen) | C (Classic), C++ (Adaptive) |
+| **Linux & RTOS Targets** | Same plugins + Lua table → Linux `.so` or static FreeRTOS / Zephyr / Baremetal C99 (0 Lua, 0 heap) | Linux (`micro-ROS` is a separate MCU stack) | Flight-proven C++ on Linux & MCUs (FreeRTOS, VxWorks, etc.) | Separate Classic (MCU) vs. Adaptive (POSIX) stacks |
 | **Best Fit** | Multi-repo teams needing hard ABI/dep isolation, deterministic replay & Linux→MCU parity | Rich off-the-shelf ecosystem (Nav2, MoveIt, drivers) | NASA-heritage spaceflight software & GDS workflows | Automotive ISO 26262 OEM supply chains |
 
 ---

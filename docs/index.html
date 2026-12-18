@@ -651,10 +651,10 @@
 
       <div class="grid-2">
         <div class="card">
-          <div class="card-num">DETERMINISM</div>
-          <h3>Deterministic &amp; Boundary Replay</h3>
+          <div class="card-num">DETERMINISM &amp; SIMULATION</div>
+          <h3>Faster-Than-Real-Time &amp; Boundary Replay</h3>
           <p>
-            Virtual-clock barrier scheduling (<code>--replay --seed</code>) reproduces runs bit-for-bit. Non-deterministic hardware, GPU, or ML plugins are isolated via self-describing <code>.ccclg</code> Boundary Replay (<code>--record-log</code> / <code>--replay-log</code>).
+            Virtual-clock barrier scheduling (<code>--replay --seed</code>) runs unthrottled — faster than real time for CI sweeps (or paced via <code>--replay-pace-ms</code> for live viz) — with bit-for-bit reproducibility. Non-deterministic hardware/GPU/ML plugins are isolated via self-describing <code>.ccclg</code> Boundary Replay.
           </p>
         </div>
         <div class="card">
@@ -739,8 +739,8 @@
               <td>Safety-qualified toolchains &amp; OS partitions</td>
             </tr>
             <tr>
-              <td>Replay &amp; Snapshots</td>
-              <td>Virtual-clock <code>--replay</code>, Boundary Replay, zero-ser arena save/load, <code>--rewind</code>, <code>.blackbox</code></td>
+              <td>Replay &amp; Simulation</td>
+              <td><strong>Faster-than-real-time</strong> virtual-clock <code>--replay</code>, Boundary Replay, zero-ser arena save/load, <code>--rewind</code>, <code>.blackbox</code></td>
               <td><code>rosbag2</code> record/playback (<code>/clock</code>)</td>
               <td>Ground-system (GDS) telemetry &amp; commanding</td>
               <td>External HIL / trace tooling</td>
@@ -753,10 +753,17 @@
               <td>ECU OTA reflash</td>
             </tr>
             <tr>
-              <td>Linux → MCU Path</td>
-              <td>Same plugins + Lua table → Linux <code>.so</code> or static FreeRTOS / Zephyr C99 (0 Lua, 0 heap)</td>
-              <td>Separate <code>micro-ROS</code> stack</td>
-              <td>Flight-proven C++ on Linux &amp; MCUs</td>
+              <td>Languages</td>
+              <td><strong>C, C++, Rust, Zig</strong> (pure C99 ABI + single <code>plugin_describe</code>)</td>
+              <td>C++, Python (client libs)</td>
+              <td>C++ (FPP codegen)</td>
+              <td>C (Classic), C++ (Adaptive)</td>
+            </tr>
+            <tr>
+              <td>Linux &amp; RTOS Targets</td>
+              <td>Same plugins + Lua table → Linux <code>.so</code> or static FreeRTOS / Zephyr / Baremetal C99 (0 Lua, 0 heap)</td>
+              <td>Linux (<code>micro-ROS</code> is a separate MCU stack)</td>
+              <td>Flight-proven C++ on Linux &amp; MCUs (FreeRTOS, VxWorks, etc.)</td>
               <td>Separate Classic (MCU) vs. Adaptive (POSIX)</td>
             </tr>
             <tr>
