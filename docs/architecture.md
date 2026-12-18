@@ -25,7 +25,7 @@ A common mistake when coming from pub/sub frameworks (like ROS) is to turn every
 ## 2. The 4-Layer Boundary Rules
 
 ```
-Layer 4: System Wiring (.lua)      — Boot-only sandbox; declares threads, nodes, caps, budgets, wires
+Layer 4: System Wiring (.lua)      — Boot-only sandbox; declares threads, plugins, caps, budgets, wires
 Layer 3: Plugins (.so / sealed .o) — Binary islands exporting ONLY `plugin_describe`; zero public headers
 Layer 2: Flat Contracts (.idl)     — Zero-import functional interfaces + POD data; SHA-256 locked
 Layer 1.5: Built-in Primitives     — Frozen POD value types: TimestampNs, Vec3f, Quatf
@@ -46,7 +46,7 @@ Layer 1: Core Host & Gatekeeper    — ELF/ABI/sig verifier, SPSC queues, replay
 
 ### Determinism Tiers (`CccDeterminismTier`)
 - **`CCC_DET_DETERMINISTIC` (Default):** OS clocks and RNG (`clock_gettime`, `rand`, etc.) are banned in ELF `UND`; plugins use `ctx.now_ns()` and `ctx.rand_u64()`. Eligible for bit-for-bit `--replay`.
-- **`CCC_DET_NON_DETERMINISTIC`:** Opt-in for hardware/GPU/ML nodes; isolated via Boundary Replay (`--record-log` / `--replay-log`) and rejected on `deterministic = true` threads.
+- **`CCC_DET_NON_DETERMINISTIC`:** Opt-in for hardware/GPU/ML plugins; isolated via Boundary Replay (`--record-log` / `--replay-log`) and rejected on `deterministic = true` threads.
 
 ### Capabilities & Syscall Confinement
 - Undeclared `socket`/`open`/`ioctl` imports fail the ELF gatekeeper pre-`dlopen`.

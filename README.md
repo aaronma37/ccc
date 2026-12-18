@@ -1,24 +1,196 @@
 # ccc
 
-**ccc** is a lightweight (~630 KB stripped), strict 4-layer plugin runtime and build-time/boot-time gatekeeper for real-time robotics and embedded systems. It enforces zero-coupling binary isolation across **Linux (`dlopen(RTLD_LOCAL)`)** and **Static MCU RTOS firmware (FreeRTOS `xTaskCreateStatic` / Zephyr `K_THREAD_DEFINE`)** from a single Layer 4 Lua topology.
+**A ~630 KB strict 4-layer plugin runtime and build/boot gatekeeper for real-time robotics and embedded systems.**
+
+Enforce zero-coupling binary isolation, deterministic replay, and capability confinement across **Linux (`dlopen(RTLD_LOCAL)`)** and **static MCU RTOS firmware (FreeRTOS / Zephyr)** — from a single declarative Lua table.
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![C99 / C++20](https://img.shields.io/badge/std-C99%20%7C%20C%2B%2B20-lightgrey.svg)](#quick-start)
+[![Targets](https://img.shields.io/badge/targets-Linux%20%7C%20FreeRTOS%20%7C%20Zephyr-green.svg)](docs/sdk_and_rtos.md)
 
 ---
 
-## Core Mental Model: Functional Interfaces First
+## Philosophy: Why `ccc`?
 
-> **Plugins are NOT standalone threads.**  
-> **Prefer direct functional interfaces (`interface`) on a shared thread; reserve message ports (`PORT_OUT -> PORT_IN`) for explicit cross-thread / async boundaries.**
+Modern robotics and embedded codebases tend to fail in the same four ways. `ccc` is built around four convictions to prevent them mechanically:
 
-Unlike pub/sub middleware (such as ROS) where every node is treated as an independent message-listening process, ccc is designed around **dependency-injected functional interfaces across isolated binary boundaries**:
+### 1. Functional Interfaces First — Plugins Are Not Threads
+Pub/sub middleware (like ROS) encourages turning every component into an independent message-listening node. Inside a single control loop, that pays an unnecessary tax in queue copies, polling boilerplate, and scheduling jitter.
 
-1. **Same-thread functional calls are the default:** Plugins declare C-ABI `interface` vtables via `ccc::provides` / `ccc::uses` (`ctx.provide` / `ctx.use`). Most plugins are **passive services** with no `tick()` loop at all — a single orchestrator on a thread invokes `sensor.sample(...)` → `ctrl.compute(...)` → `actuator.apply(...)` via ~1–2 ns vtable calls with zero queue copies and zero polling. Accidental same-thread data queues are rejected by Layer 1 at boot unless explicitly opted in.
-2. **Plugins never commit to a transport:** Domain plugins only call or implement functional interfaces — raw SPSC ring-buffer slots live under `ccc::transport::` for auto-generated cross-thread bridges (`ccc_add_async_bridge(...)`) and wire-tap/fault/fallback boundaries, so you can swap between same-thread vtable calls, cross-thread SPSC, or a network/CAN plugin in Layer 4 with **zero plugin code changes**.
-3. **Strict 4-Layer Flat Isolation:**
-   - **Layer 1 (`ccc_host`):** Lightweight runtime, ELF/ABI/signature gatekeeper, lock-free SPSC queues, deterministic replay, arena snapshots, hot-reload, and static RTOS C99 codegen.
-   - **Layer 1.5 (`include/ccc/primitives.h`):** Frozen built-in POD primitives (`TimestampNs`, `Vec3f`, `Quatf`).
-   - **Layer 2 (`contracts/*.idl` → `ccc_idl`):** Flat, zero-import C-ABI contracts (`opaque`, `data`, `interface`) hashed by canonical AST SHA-256 and locked in `contracts.lock`.
-   - **Layer 3 (Plugins `.so` / sealed `.o`):** Self-contained binary islands exporting *only* `plugin_describe` (no public headers, no plugin-to-plugin linking).
-   - **Layer 4 (`*.lua`):** Boot-only sandboxed Lua wiring script that declares threads, nodes, capabilities, budgets, and wires — closed immediately before execution begins.
+In `ccc`, **most plugins are passive functional services with no `tick()` loop at all.** A sensor, controller, and actuator share a thread and communicate via **~1–2 ns C-ABI vtable calls** (`ccc::provides` / `ccc::uses`). Message queues (`ccc::transport::`) are reserved strictly for explicit cross-thread boundaries — and `ccc_add_async_bridge` auto-generates the tx/rx bridge plugins from your IDL so domain code never commits to a transport.
+
+### 2. Zero Transitive Coupling by Construction
+Header-level coupling turns multi-team robotics repos into fragile monorepos where two libraries collide over Eigen, Protobuf, or OpenCV versions.
+
+In `ccc`, **plugins cannot link against each other and expose zero public headers.** Every plugin is a sealed binary island exporting *only* a single C symbol (`plugin_describe`). All shared types live in flat, zero-import Layer 2 IDL contracts hashed by canonical AST SHA-256 and pinned in `contracts.lock`. Two plugins can statically embed conflicting versions of the same library on the same thread without ever colliding.
+
+### 3. Gatekeepers Over Conventions
+Code-review rules like *"don't call `malloc` in the real-time loop"* or *"don't call `clock_gettime` in deterministic simulation"* erode under deadline pressure.
+
+`ccc` enforces architectural invariants mechanically **before a single plugin instruction executes**:
+- **Build time:** Locked CMake macros hide all symbols, forbid transitive leaf-lib dependencies, and reject in-place mutations of versioned contracts.
+- **Pre-`dlopen` boot time:** The ELF gatekeeper inspects `.ccc_meta`, `core_api_sha256`, `.dynsym`, `DT_NEEDED`, and `UND` imports against each plugin's declared memory tier, determinism tier, and capabilities — plus optional Ed25519 signatures.
+- **Runtime:** Per-thread Linux `seccomp-bpf` filters block unauthorized syscalls even through raw `syscall()` instructions, and `MEM_INIT_ONLY` / `max_host_mb` trap heap violations immediately.
+
+### 4. One Topology, From Linux Prototype to Static MCU Firmware
+Moving a control stack from a Linux workstation to a microcontroller shouldn't require a rewrite.
+
+The exact same `MEM_STATIC_ONLY` plugins and Layer 4 Lua table run dynamically on Linux (`dlopen(RTLD_LOCAL)`) or compile into **`ld -r` + `objcopy` sealed `.o` objects** paired with generated static C99 for **Baremetal, FreeRTOS (`xTaskCreateStatic`), or Zephyr (`K_THREAD_DEFINE`)** — with **zero `dlopen`, zero Lua VM, and zero dynamic heap** on the target.
+
+---
+
+## Architecture at a Glance
+
+### The 4-Layer Isolation Stack
+
+```mermaid
+flowchart TB
+    L4["<b>Layer 4: System Topology (.lua)</b><br/>Boot-only sandboxed Lua table (closed before tick 0)<br/>Declares threads, plugins, caps, budgets, and wires"]
+    L3["<b>Layer 3: Plugins (.so / sealed .o)</b><br/>Self-contained binary islands exporting ONLY <code>plugin_describe</code><br/>Zero public headers · Zero plugin-to-plugin linking"]
+    L2["<b>Layer 2: Flat Contracts (.idl → ccc_idl)</b><br/>Zero-import C-ABI <code>opaque</code>, <code>data</code>, and <code>interface</code><br/>Canonical AST SHA-256 locked in <code>contracts.lock</code>"]
+    L15["<b>Layer 1.5: Frozen Primitives</b><br/><code>TimestampNs</code> · <code>Vec3f</code> · <code>Quatf</code>"]
+    L1["<b>Layer 1: Core Host & Gatekeeper (ccc_host)</b><br/>Pre-dlopen ELF/ABI/Ed25519 verifier · SPSC queues<br/>Deterministic replay · Arena snapshots · Hot-reload · RTOS codegen"]
+
+    L4 -->|"validates & wires"| L1
+    L3 -->|"implements contracts"| L2
+    L2 -->|"built-in PODs"| L15
+    L1 -->|"verifies ELF & loads"| L3
+```
+
+### Same-Thread Vtables vs. Cross-Thread Auto-Bridges
+
+Domain plugins only ever call or implement functional interfaces. Moving a plugin to another thread requires **zero C++ changes** — just add `bridge = "..."` in Layer 4:
+
+```mermaid
+flowchart LR
+    subgraph RT["control_rt Thread (90 prio · deterministic · no heap)"]
+        direction LR
+        S["<b>sim_sensor_svc</b><br/><i>passive service</i>"]
+        C["<b>waypoint_ctrl_svc</b><br/><i>passive service</i>"]
+        A["<b>motor_actuator_svc</b><br/><i>passive service</i>"]
+        L["<b>control_loop</b><br/><i>orchestrator tick()</i>"]
+        TX["<b>robot_state_tx</b><br/><i>auto-generated</i>"]
+
+        L -->|"~1-2 ns C vtable"| S
+        L -->|"~1-2 ns C vtable"| C
+        L -->|"~1-2 ns C vtable"| A
+        L -->|"~1-2 ns C vtable"| TX
+    end
+
+    subgraph BG["telemetry_bg Thread (10 prio)"]
+        direction LR
+        RX["<b>robot_state_rx</b><br/><i>auto-generated</i>"]
+        LOG["<b>telemetry_logger</b><br/><i>passive service</i>"]
+        RX -->|"~1-2 ns C vtable"| LOG
+    end
+
+    TX ==>|"Lock-free SPSC<br/>Ring Buffer"| RX
+```
+
+### Dual-Mode Deployment (Linux & Static RTOS)
+
+```mermaid
+flowchart LR
+    SRC["<b>Same Plugins (.cpp) +<br/>Same Topology (.lua)</b>"]
+    SRC -->|"Linux Workstation / Robot"| LINUX["<b>ccc_host</b><br/>Pre-dlopen ELF Gatekeeper<br/><code>dlopen(RTLD_LOCAL)</code><br/>Hot-Reload · Replay · seccomp"]
+    SRC -->|"MCU / Safety Target"| RTOS["<b>--emit-rtos-c</b><br/><code>ld -r</code> + <code>objcopy</code> sealed <code>.o</code><br/>Static C99 (FreeRTOS / Zephyr)<br/>Zero dlopen · Zero Lua · Zero Heap"]
+```
+
+---
+
+## Capabilities, Dependency Control & CI / Deployment
+
+`ccc` treats **dependencies and OS privileges as auditable, lockable artifacts** across the entire build → CI → robot deployment lifecycle:
+
+```mermaid
+flowchart LR
+    A["<b>1. Contract Lock</b><br/><code>ccc_idl --lock</code><br/>Rejects in-place ABI edits"] -->
+    B["<b>2. Leaf &amp; Plugin Build</b><br/><code>--verify-leaf</code><br/>Zero-dep · hidden symbols"] -->
+    C["<b>3. CI Topology Gate</b><br/><code>--validate-only</code><br/><code>--sign-plugin</code> (Ed25519)"] -->
+    D["<b>4. Target Boot</b><br/><code>--verify-sig-key</code><br/>ELF check → <code>--seccomp</code>"]
+```
+
+| Control Surface | How It's Declared | Mechanical Enforcement |
+|---|---|---|
+| **Contract ABI & Versioning** | `contracts.lock` (AST SHA-256) + Layer 4 `min_version` / `deprecate` | `ccc_idl --lock` fails CI on in-place edits; Layer 1 verifies `core_api_sha256` & contract hashes pre-`dlopen` |
+| **Transitive Dependencies** | `ccc_add_leaf_lib` (no `DEPS` arg) & `ccc_add_plugin` | `ld --exclude-libs,ALL` + version script hide all symbols; `--verify-leaf` enforces zero-dep, heap-free, size-capped `.a` libs in CI |
+| **Memory & Determinism** | `CCC_MEM_STATIC_ONLY` / `INIT_ONLY` / `USES_HEAP`, `CCC_DET_DETERMINISTIC` | Pre-`dlopen` ELF `UND` check bans `malloc`/`new`/`clock_gettime`/`rand`; runtime traps `MEM_INIT_ONLY` ticks & enforces `max_host_mb` |
+| **OS Capabilities** | Plugin `.ccc_meta` + Layer 4 `caps = { "CAP_NETWORK", ... }` | Pre-`dlopen` ELF `UND` blocks undeclared `socket`/`open`/`ioctl`; `--seccomp` installs per-thread Linux BPF filters (`EPERM` on raw syscalls) |
+| **Supply-Chain & Multi-Repo Deploy** | Standalone `find_package(ccc)` SDK + `--sign-plugin` | Independent repos build & install `.so` plugins + `contracts.lock` into a shared store with zero monorepo coupling; `--verify-sig-key` enforces Ed25519 signatures pre-`dlopen` |
+
+---
+
+## 30-Second Taste
+
+### 1. Define a Flat Layer 2 Contract (`contracts/sensor_svc.idl`)
+```idl
+contract SensorSvc @ v1;
+
+opaque SensorHandle;
+
+data SensorReading {
+    stamp: TimestampNs;
+    pos:   Vec3f;
+    vel:   Vec3f;
+};
+
+interface ISensor2D {
+    fn sample(self: SensorHandle, mut out: SensorReading) -> bool;
+};
+```
+
+### 2. Write a Passive Layer 3 Plugin (`sim_sensor_svc.cpp`)
+No `tick()` loop, no message queues, no public headers — just a C++ struct bound to the C-ABI contract:
+```cpp
+#include "ccc/plugin_cpp.hpp"
+#include "sensor_svc.h"
+
+struct SimSensorSvc {
+    static constexpr const char* kName = "sim_sensor_svc";
+    static constexpr CccMemoryTier kTier = CCC_MEM_STATIC_ONLY;
+
+    static constexpr auto interfaces() {
+        return ccc::interfaces(ccc::provides("sensor_api", SENSOR_SVC_V1_CONTRACT_REF));
+    }
+
+    bool init(ccc::Context& ctx, ccc::Config&) {
+        return ctx.provide<ISensor2D>("sensor_api", this);
+    }
+
+    bool sample(SensorReading* out) {
+        out->pos = {1.0f, 0.0f, 0.0f};
+        return true;
+    }
+};
+
+CCC_REGISTER_PLUGIN(SimSensorSvc)
+```
+
+### 3. Wire the System in a Single Layer 4 Lua Table (`robot_service.lua`)
+Zero global side effects — just return a declarative table. The Lua VM closes before tick 0:
+```lua
+return {
+    threads = {
+        { id = "control_rt",   priority = 90, hz = 20, allow_heap = false, deterministic = true },
+        { id = "telemetry_bg", priority = 10, hz = 20, allow_heap = false, deterministic = true },
+    },
+
+    plugins = {
+        { id = "sensor",   plugin = "sim_sensor_svc.so",     thread = "control_rt" },
+        { id = "ctrl",     plugin = "waypoint_ctrl_svc.so",  thread = "control_rt", config = { goal_x = 5, goal_y = 2 } },
+        { id = "actuator", plugin = "motor_actuator_svc.so", thread = "control_rt" },
+        { id = "loop",     plugin = "control_loop.so",       thread = "control_rt" },
+        { id = "logger",   plugin = "telemetry_logger.so",   thread = "telemetry_bg" },
+    },
+
+    wires = {
+        { "sensor.sensor_api",     "loop.sensor" },
+        { "ctrl.ctrl_api",         "loop.ctrl" },
+        { "actuator.actuator_api", "loop.actuator" },
+        { "logger.sink_api",       "loop.telemetry", bridge = "robot_state", queue_depth = 16 },
+    },
+}
+```
 
 ---
 
@@ -32,9 +204,7 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-### Run the Recommended Interface-First Example
-
-See [examples/robot_service/robot_service.lua](examples/robot_service/robot_service.lua): 4 passive functional service plugins (`sim_sensor_svc`, `waypoint_ctrl_svc`, `motor_actuator_svc`, `telemetry_logger`) with **zero `tick()` loops and zero port polling**, orchestrated by `control_loop` on `control_rt`, with an **auto-generated** `robot_state_tx` → `robot_state_rx` SPSC bridge crossing transparently to `telemetry_bg`:
+### Run the Interface-First Robot Example
 
 ```bash
 ./build/ccc_host examples/robot_service/robot_service.lua \
@@ -65,7 +235,7 @@ python3 tools/ccclg_decode.py /tmp/run.ccclg
 ### Install & Consume as a Standalone Core SDK
 
 ```bash
-cmake --install build --prefix /opt/ccc
+cmake --install build --prefix ~/.local/ccc
 ```
 
 Then in any external repository (see [examples/external_pkg/](examples/external_pkg/)):
@@ -101,11 +271,12 @@ ccc_add_plugin(ping_node SOURCES src/ping_node.cpp CONTRACTS ping)
 
 ## Documentation
 
-- [docs/architecture.md](docs/architecture.md) — 4-layer architecture, Functional Interfaces vs. Async Ports, compliance tiers, and confinement
-- [docs/idl_and_plugins.md](docs/idl_and_plugins.md) — Writing Layer 2 IDL contracts, Layer 3 plugins, and Layer 4 Lua wiring
-- [docs/sdk_and_rtos.md](docs/sdk_and_rtos.md) — Standalone Core SDK (`find_package(ccc)`), Ed25519/seccomp hardening, and FreeRTOS/Zephyr static builds
-- [TEST_CHECKLIST.md](TEST_CHECKLIST.md) — Verified feature & test checklist
-- [SPEC.md](SPEC.md) — Full architectural specification
-# ccc
-# ccc
-# ccc
+- **[Architecture & Mental Model](docs/architecture.md)** — 4-layer rules, Functional Interfaces vs. Async Ports, compliance tiers, and confinement
+- **[IDL, Plugins & Lua Wiring](docs/idl_and_plugins.md)** — Writing Layer 2 contracts, Layer 3 plugins, and Layer 4 tables
+- **[Standalone SDK, Hardening & Static RTOS](docs/sdk_and_rtos.md)** — `find_package(ccc)`, Ed25519/seccomp hardening, and FreeRTOS/Zephyr builds
+- **[Full Architectural Specification](SPEC.md)** — Complete design & invariants spec
+- **[Verified Feature & Test Checklist](TEST_CHECKLIST.md)** — End-to-end verification matrix
+
+## License
+
+MIT — see [LICENSE](LICENSE).

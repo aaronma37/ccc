@@ -62,7 +62,7 @@ ccc_host system.lua --plugin-dir build/plugins --verify-sig-key ci_pub.pem
 
 ### Per-Thread `seccomp-bpf` Syscall Confinement
 
-Pass `--seccomp` in live threaded mode to install a Linux BPF filter on each worker thread matching the union of `caps = { ... }` granted to nodes on that thread. Unauthorized `socket`, `openat`, `ioctl`, and `execve` syscalls fail with `EPERM`.
+Pass `--seccomp` in live threaded mode to install a Linux BPF filter on each worker thread matching the union of `caps = { ... }` granted to plugins on that thread. Unauthorized `socket`, `openat`, `ioctl`, and `execve` syscalls fail with `EPERM`.
 
 ---
 
