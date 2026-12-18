@@ -677,6 +677,20 @@
             Async-signal-safe crash handler writes a single-file <code>.blackbox</code> bundle for offline <code>--replay-blackbox</code>. Deadline watchdogs atomically switch to <code>fallback</code> wires, <code>fault_inject</code> tests resilience, and <code>CAP_WIRE_TAP</code> records all packets with zero Layer 2 imports.
           </p>
         </div>
+        <div class="card">
+          <div class="card-num">POLYGLOT C-ABI</div>
+          <h3>Multi-Language Plugins (C · C++ · Rust · Zig)</h3>
+          <p>
+            Layer 2 compiles to pure C99 headers and Layer 3 only exports a single C symbol (<code>plugin_describe</code>) + <code>.ccc_meta</code>. Plugins written in C, C++, Rust (<code>cdylib</code>), or Zig interoperate on the same thread via ~1–2 ns vtable calls with zero custom FFI glue.
+          </p>
+        </div>
+        <div class="card">
+          <div class="card-num">GPU &amp; VISUALIZATION</div>
+          <h3>Drop-in OpenGL / Vulkan Visualizers</h3>
+          <p>
+            Isolate <code>CCC_DET_NON_DETERMINISTIC</code> GPU/display plugins (<code>CAP_VULKAN_COMPUTE</code>) on an <code>allow_heap = true</code> background thread fed by an auto-generated <code>overwrite_oldest</code> SPSC bridge — swap a headless logger for a live OpenGL/Vulkan 3D visualizer in one Layer 4 line without touching deterministic physics.
+          </p>
+        </div>
       </div>
     </div>
   </section>
