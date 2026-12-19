@@ -195,6 +195,12 @@ HostAllocPauseGuard::~HostAllocPauseGuard() {
     tl_in_tick = prev_in_tick_;
 }
 
+PluginAllocTracker* swap_thread_alloc_tracker(PluginAllocTracker* next_tracker) {
+    PluginAllocTracker* prev = tl_tracker;
+    tl_tracker = next_tracker;
+    return prev;
+}
+
 } // namespace ccc
 
 #else
@@ -203,6 +209,7 @@ PluginAllocGuard::PluginAllocGuard(PluginAllocTracker*, bool) {}
 PluginAllocGuard::~PluginAllocGuard() {}
 HostAllocPauseGuard::HostAllocPauseGuard() {}
 HostAllocPauseGuard::~HostAllocPauseGuard() {}
+PluginAllocTracker* swap_thread_alloc_tracker(PluginAllocTracker*) { return nullptr; }
 } // namespace ccc
 #endif
 

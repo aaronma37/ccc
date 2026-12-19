@@ -112,6 +112,7 @@ typedef struct CccConfigView*     CccConfigHandle;
 typedef struct {
     const void* vtable;
     void*       self;
+    void*       owner; /* Opaque Layer 1 callee allocation-attribution handle (may be NULL) */
 } CccServiceBinding;
 
 /* Wire-tap record delivered to CAP_WIRE_TAP plugins */
@@ -162,6 +163,10 @@ typedef struct {
     /* Waitable stop eventfd for hz=0 blocking I/O threads (-1 in replay/RTOS) */
     int (*get_stop_fd)(void* host_ctx);
 
+    /* Scoped callee memory-budget attribution across `provides` boundaries */
+    void* (*enter_service_scope)(void* host_ctx, void* callee_owner);
+    void  (*leave_service_scope)(void* host_ctx, void* prev_scope);
+
     void* host_ctx;
 } CccCoreApi;
 
@@ -182,6 +187,10 @@ typedef struct {
     /* Optional Tier-2 state hooks (for MEM_INIT_ONLY / MEM_USES_HEAP plugins) */
     bool (*save_state)(CccPluginHandle self, CccWriteBuffer* out);
     bool (*load_state)(CccPluginHandle self, CccReadBuffer* in);
+
+    /* Optional worker-thread lifecycle hooks (invoked on assigned worker thread before first tick / exit) */
+    bool (*on_thread_start)(CccPluginHandle self, const CccCoreApi* core);
+    void (*on_thread_stop)(CccPluginHandle self, const CccCoreApi* core);
 } CccPluginDescriptor;
 
 /* Helper macro to declare the single exported entry point + pre-dlopen ELF metadata */

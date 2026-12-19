@@ -50,6 +50,10 @@ private:
     bool prev_in_tick_ = false;
 };
 
+// Swaps the thread-local active PluginAllocTracker and returns the previous one
+// (preserving tl_in_tick so MEM_INIT_ONLY traps remain enforced on the callee).
+PluginAllocTracker* swap_thread_alloc_tracker(PluginAllocTracker* next_tracker);
+
 // Installs a per-thread Linux seccomp-bpf syscall filter matching the union of
 // Layer 4 granted_caps for all nodes assigned to this worker thread.
 // Blocked syscalls return EPERM cleanly.

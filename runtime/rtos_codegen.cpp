@@ -306,6 +306,7 @@ static bool rtos_get_service(void* ctx, const char* name, CccServiceBinding* out
             if (!prov->svc_vtable) return false;
             out->vtable = prov->svc_vtable;
             out->self = prov->svc_self;
+            out->owner = NULL;
             return true;
         }
     }
@@ -396,7 +397,7 @@ static int rtos_get_stop_fd(void* ctx) { (void)ctx; return -1; }
             << "        rtos_arena_alloc, rtos_get_port, rtos_port_publish, rtos_port_try_recv,\n"
             << "        rtos_register_service, rtos_get_service,\n"
             << "        rtos_cfg_i64, rtos_cfg_f64, rtos_cfg_bool, rtos_cfg_str,\n"
-            << "        rtos_log, rtos_now_ns, rtos_rand_u64, rtos_register_wire_tap, rtos_get_stop_fd, &g_nodes[" << i << "]\n"
+            << "        rtos_log, rtos_now_ns, rtos_rand_u64, rtos_register_wire_tap, rtos_get_stop_fd, NULL, NULL, &g_nodes[" << i << "]\n"
             << "    };\n";
     }
 

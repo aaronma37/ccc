@@ -291,15 +291,36 @@ private:
     TypeRef parse_type(bool allow_slice) {
         TypeRef tr;
         if (peek().kind == TokKind::LBracket) {
-            if (!allow_slice) {
-                error("Slices are only allowed in interface parameters, not inside fixed-layout data structs.");
-            }
-            advance();
-            expect(TokKind::RBracket, "']'");
-            tr.is_slice = true;
-            if (peek().kind == TokKind::Ident && peek().text == "const") {
+            if (peek(1).kind == TokKind::RBracket) {
+                if (!allow_slice) {
+                    error("Slices are only allowed in interface parameters, not inside fixed-layout data structs.");
+                }
                 advance();
-                tr.is_const = true;
+                expect(TokKind::RBracket, "']'");
+                tr.is_slice = true;
+                if (peek().kind == TokKind::Ident && peek().text == "const") {
+                    advance();
+                    tr.is_const = true;
+                }
+            } else {
+                // Fixed-size POD array: [T; N]
+                advance(); // consume '['
+                if (peek().kind == TokKind::Star) {
+                    error("Raw pointers ('*') are forbidden in Layer 2 contracts. Use typed slices '[]T' or 'opaque' handles.");
+                }
+                tr.base = expect(TokKind::Ident, "array element type").text;
+                if (peek().kind == TokKind::Star) {
+                    error("Raw pointer '" + tr.base + "*' is forbidden in Layer 2 contracts.");
+                }
+                check_forbidden_type(tr.base, false);
+                validate_known_type(tr.base);
+                expect(TokKind::Semi, "';' in fixed-size array '[T; N]'");
+                std::string num = expect(TokKind::Number, "fixed array length").text;
+                expect(TokKind::RBracket, "']'");
+                tr.is_array = true;
+                tr.array_len = std::stoull(num);
+                if (tr.array_len == 0) error("Fixed array length must be > 0.");
+                return tr;
             }
         } else if (peek().kind == TokKind::Ident && peek().text == "mut") {
             if (!allow_slice) {
@@ -598,7 +619,11 @@ static std::string emit_c99_header(const ContractAst& ast, const std::array<uint
             << "    using Vtable = " << iface.name << ";\n"
             << "    using Handle = " << handle_type << ";\n"
             << "    const Vtable* vtable = nullptr;\n"
-            << "    Handle self = nullptr;\n\n"
+            << "    Handle self = nullptr;\n"
+            << "    void* (*enter_scope)(void*, void*) = nullptr;\n"
+            << "    void (*leave_scope)(void*, void*) = nullptr;\n"
+            << "    void* host_ctx = nullptr;\n"
+            << "    void* owner = nullptr;\n\n"
             << "    bool valid() const { return vtable != nullptr; }\n"
             << "    explicit operator bool() const { return valid(); }\n";
         for (const auto& m : iface.methods) {
@@ -616,9 +641,13 @@ static std::string emit_c99_header(const ContractAst& ast, const std::array<uint
                 }
             }
             oss << ") const {\n"
-                << "        ";
-            if (m.ret_type != "void") oss << "return ";
-            oss << "vtable->" << m.name << "(self";
+                << "        const bool ccc_has_scope = (enter_scope && leave_scope && owner);\n"
+                << "        void* ccc_prev = ccc_has_scope ? enter_scope(host_ctx, owner) : nullptr;\n";
+            if (m.ret_type != "void") {
+                oss << "        " << to_c_type(m.ret_type, ver_suffix) << " ccc_ret = vtable->" << m.name << "(self";
+            } else {
+                oss << "        vtable->" << m.name << "(self";
+            }
             for (size_t i = 1; i < m.params.size(); ++i) {
                 const auto& p = m.params[i];
                 if (p.type.is_slice) {
@@ -628,7 +657,11 @@ static std::string emit_c99_header(const ContractAst& ast, const std::array<uint
                 }
             }
             oss << ");\n"
-                << "    }\n";
+                << "        if (ccc_has_scope) leave_scope(host_ctx, ccc_prev);\n";
+            if (m.ret_type != "void") {
+                oss << "        return ccc_ret;\n";
+            }
+            oss << "    }\n";
         }
         oss << "};\n";
     }
@@ -794,7 +827,10 @@ static std::string emit_bridge_tx_cpp(const ContractAst& ast,
             << "    }\n\n"
             << "    void tick(ccc::Context&) {\n"
             << "        " << out_p.type.base << " val{};\n"
-            << "        if (source.vtable->" << m.name << "(source.self, &val)) {\n"
+            << "        void* prev_scope = source.enter_scope();\n"
+            << "        bool got = source.vtable->" << m.name << "(source.self, &val);\n"
+            << "        source.leave_scope(prev_scope);\n"
+            << "        if (got) {\n"
             << "            (void)out.push(val);\n"
             << "        }\n"
             << "    }\n"
@@ -965,7 +1001,9 @@ static std::string emit_bridge_rx_cpp(const ContractAst& ast,
             << "    void tick(ccc::Context&) {\n"
             << "        " << msg_p.type.base << " msg{};\n"
             << "        while (in.try_pop(msg)) {\n"
+            << "            void* prev_scope = sink.enter_scope();\n"
             << "            (void)sink.vtable->" << m.name << "(sink.self, msg);\n"
+            << "            sink.leave_scope(prev_scope);\n"
             << "        }\n"
             << "    }\n"
             << "};\n\n"
@@ -995,6 +1033,7 @@ static std::string emit_bridge_rx_cpp(const ContractAst& ast,
         << "    void tick(ccc::Context&) {\n"
         << "        CccBridgeEnvelope env{};\n"
         << "        while (in.try_pop(env)) {\n"
+        << "            void* prev_scope = sink.enter_scope();\n"
         << "            switch (env.tag) {\n";
     for (size_t i = 0; i < iface.methods.size(); ++i) {
         oss << "                case " << i << "u: (void)sink.vtable->" << iface.methods[i].name
@@ -1002,6 +1041,7 @@ static std::string emit_bridge_rx_cpp(const ContractAst& ast,
     }
     oss << "                default: break;\n"
         << "            }\n"
+        << "            sink.leave_scope(prev_scope);\n"
         << "        }\n"
         << "    }\n"
         << "};\n\n"
@@ -1019,11 +1059,59 @@ int main(int argc, char** argv) {
                       << "  ccc_idl <input.idl> -o <output.h> [--lock <contracts.lock>]\n"
                       << "  ccc_idl <input.idl> --emit-bridge-tx <tx.cpp> --emit-bridge-rx <rx.cpp> --header <name.h> [--interface <Name>] [--lock <contracts.lock>]\n"
                       << "  ccc_idl --allowlist <output_allowlist.h> [--lock <contracts.lock>] <c1.idl> ...\n"
+                      << "  ccc_idl --print-hash <c1.idl> [<c2.idl> ...]\n"
+                      << "  ccc_idl --update-lock <contracts.lock> <c1.idl> [<c2.idl> ...]\n"
                       << "  ccc_idl --hash-file <input_file> <MACRO_PREFIX> -o <output.h>\n";
             return 1;
         }
 
         std::string arg1 = argv[1];
+
+        if (arg1 == "--print-hash") {
+            for (int i = 2; i < argc; ++i) {
+                auto ast = ccc::idl::parse_file(argv[i]);
+                auto hash = ccc::Sha256::hash(ccc::idl::canonicalize(ast));
+                std::cout << ast.name << " " << ast.version << " " << ccc::Sha256::to_hex(hash) << "\n";
+            }
+            return 0;
+        }
+
+        if (arg1 == "--update-lock") {
+            if (argc < 4) {
+                std::cerr << "Usage: ccc_idl --update-lock <contracts.lock> <c1.idl> [<c2.idl> ...]\n";
+                return 1;
+            }
+            std::string lock_path = argv[2];
+            auto locked = ccc::idl::load_lockfile(lock_path);
+            std::map<std::pair<std::string, std::string>, std::string> batch;
+            for (int i = 3; i < argc; ++i) {
+                auto ast = ccc::idl::parse_file(argv[i]);
+                auto hash = ccc::Sha256::hash(ccc::idl::canonicalize(ast));
+                std::string hex = ccc::Sha256::to_hex(hash);
+                auto key = std::make_pair(ast.name, ast.version);
+                if (batch.count(key) && batch[key] != hex) {
+                    throw std::runtime_error("Duplicate contract (" + ast.name + "@" + ast.version +
+                                             ") with conflicting SHA-256 hashes in --update-lock!");
+                }
+                batch[key] = hex;
+                locked[key] = hex;
+            }
+            size_t max_name_len = 0;
+            for (const auto& [k, _] : locked) {
+                if (k.first.size() > max_name_len) max_name_len = k.first.size();
+            }
+            std::ofstream ofs(lock_path);
+            if (!ofs) throw std::runtime_error("Cannot write lockfile: " + lock_path);
+            ofs << "# ccc Layer 2 Contract Immutability Lockfile\n"
+                << "# Format: <ContractName> <version> <canonical_ast_sha256>\n"
+                << "# Modifying an existing locked contract in place fails ccc_idl compilation immediately.\n";
+            for (const auto& [k, hex] : locked) {
+                ofs << k.first;
+                size_t pad = (max_name_len >= k.first.size()) ? (max_name_len - k.first.size() + 1) : 1;
+                ofs << std::string(pad, ' ') << k.second << " " << hex << "\n";
+            }
+            return 0;
+        }
 
         if (arg1 == "--hash-file") {
             if (argc != 6 || std::string(argv[4]) != "-o") {

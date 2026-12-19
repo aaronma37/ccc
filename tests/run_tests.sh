@@ -429,4 +429,262 @@ grep -q "set_velocity seq=3 lin=7.50 ang=0.50" "$TMP_DIR/udp_event.txt"
 grep -q "clean shutdown after rx_count=3" "$TMP_DIR/udp_event.txt"
 echo "PASS: hz=0 blocking UDP driver + eventfd stop_fd wakeup + async bridge passed!"
 
-echo "PASS: All 17 test groups passed!"
+echo "=== 18. Ergonomics & Architecture Features (POD Arrays, Thread Hooks, Budget Attribution, Optional Uses, Lockfile CLI) ==="
+# 18a. Fixed-size POD arrays [T; N] in ccc_idl + async tx/rx bridge generation
+cat > "$TMP_DIR/scan_bundle.idl" <<'EOF'
+contract ScanBundle @ v1 {
+    opaque ScanSinkHandle;
+    data RaySample {
+        range_m: f32;
+        intensity: f32;
+    }
+    data LidarScan {
+        rays: [RaySample; 16];
+        count: u32;
+    }
+    interface IScanSink {
+        fn on_scan(self: ScanSinkHandle, scan: LidarScan) -> bool;
+    }
+}
+EOF
+cat > "$TMP_DIR/bad_slice_in_data.idl" <<'EOF'
+contract BadSlice @ v1 {
+    data Bad {
+        rays: []f32;
+    }
+}
+EOF
+expect_fail "IDL still rejects dynamic slice []T inside data struct" \
+    "$IDL" "$TMP_DIR/bad_slice_in_data.idl" -o "$TMP_DIR/bad_slice.h"
+
+"$IDL" "$TMP_DIR/scan_bundle.idl" -o "$TMP_DIR/scan_bundle.h" \
+    --emit-bridge-tx "$TMP_DIR/scan_bundle_tx.cpp" \
+    --emit-bridge-rx "$TMP_DIR/scan_bundle_rx.cpp" \
+    --header "scan_bundle.h"
+grep -q "RaySample_v1 rays\[16\];" "$TMP_DIR/scan_bundle.h"
+cat > "$TMP_DIR/scan_c99.c" <<'EOF'
+#include "scan_bundle.h"
+int check_scan_size(void) { return (int)sizeof(LidarScan_v1); }
+EOF
+cc -std=c99 -Wall -Wextra -Werror -I"$TMP_DIR" -c "$TMP_DIR/scan_c99.c" -o "$TMP_DIR/scan_c99.o"
+c++ -std=c++20 -shared -fPIC -fvisibility=hidden -fno-exceptions -fno-rtti \
+    -Wl,--version-script="$SRC_DIR/cmake/plugin_exports.map" \
+    -I"$SRC_DIR/include" -I"$BUILD_DIR/generated" -I"$TMP_DIR" \
+    "$TMP_DIR/scan_bundle_tx.cpp" -o "$TMP_DIR/scan_bundle_tx.so"
+c++ -std=c++20 -shared -fPIC -fvisibility=hidden -fno-exceptions -fno-rtti \
+    -Wl,--version-script="$SRC_DIR/cmake/plugin_exports.map" \
+    -I"$SRC_DIR/include" -I"$BUILD_DIR/generated" -I"$TMP_DIR" \
+    "$TMP_DIR/scan_bundle_rx.cpp" -o "$TMP_DIR/scan_bundle_rx.so"
+echo "PASS: Fixed-size POD array [T; N] compiled to C99 struct + valid tx/rx async bridges!"
+
+# 18b. ccc_idl --print-hash & --update-lock
+HASH_LINE=$("$IDL" --print-hash "$TMP_DIR/scan_bundle.idl")
+echo "$HASH_LINE" | grep -Eq '^ScanBundle v1 [0-9a-f]{64}$'
+"$IDL" --update-lock "$TMP_DIR/test_contracts.lock" "$TMP_DIR/scan_bundle.idl" "$SRC_DIR/contracts/imu_v1.idl"
+"$IDL" "$TMP_DIR/scan_bundle.idl" -o "$TMP_DIR/scan_bundle_verified.h" --lock "$TMP_DIR/test_contracts.lock"
+sed 's/\[RaySample; 16\]/[RaySample; 32]/' "$TMP_DIR/scan_bundle.idl" > "$TMP_DIR/scan_bundle_mut.idl"
+expect_fail "ccc_idl --lock rejects mutation against --update-lock generated lockfile" \
+    "$IDL" "$TMP_DIR/scan_bundle_mut.idl" -o "$TMP_DIR/scan_bundle_mut.h" --lock "$TMP_DIR/test_contracts.lock"
+"$IDL" --update-lock "$TMP_DIR/test_contracts.lock" "$TMP_DIR/scan_bundle_mut.idl"
+"$IDL" "$TMP_DIR/scan_bundle_mut.idl" -o "$TMP_DIR/scan_bundle_mut.h" --lock "$TMP_DIR/test_contracts.lock"
+grep -q "^Imu " "$TMP_DIR/test_contracts.lock"
+echo "PASS: ccc_idl --print-hash and --update-lock authored and updated contracts.lock cleanly!"
+
+# 18c. Worker-thread lifecycle hooks (on_thread_start / on_thread_stop) + ccc::uses_optional
+cat > "$TMP_DIR/thread_opt_plugin.cpp" <<'EOF'
+#include "ccc/plugin_cpp.hpp"
+#include "robot_cmd.h"
+#include <cstdio>
+
+using namespace robot_cmd::v1;
+
+static thread_local int g_tl_marker = 0;
+
+struct ThreadOptPlugin {
+    static constexpr const char* kName = "thread_opt_plugin";
+    static constexpr CccMemoryTier kTier = CCC_MEM_STATIC_ONLY;
+
+    static constexpr auto interfaces() {
+        return ccc::interfaces(
+            ccc::uses_optional("opt_cmd", ROBOT_CMD_V1_CONTRACT_REF)
+        );
+    }
+
+    IRobotCmdClient opt_cmd;
+    uint32_t seq = 0;
+
+    bool init(ccc::Context& ctx, ccc::Config&) {
+        g_tl_marker = 100;
+        opt_cmd = ctx.use<IRobotCmdClient>("opt_cmd");
+        ctx.info("init done");
+        return true;
+    }
+
+    bool on_thread_start(ccc::Context& ctx) {
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), "on_thread_start tl_was=%d", g_tl_marker);
+        ctx.info(buf);
+        g_tl_marker = 42;
+        return true;
+    }
+
+    void tick(ccc::Context& ctx) {
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), "tick tl=%d opt_valid=%d", g_tl_marker, opt_cmd.valid() ? 1 : 0);
+        ctx.info(buf);
+        if (opt_cmd.valid()) {
+            VelocityCmd v{++seq, 1.5f, 0.25f};
+            (void)opt_cmd.set_velocity(v);
+        }
+    }
+
+    void on_thread_stop(ccc::Context& ctx) {
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), "on_thread_stop tl=%d", g_tl_marker);
+        ctx.info(buf);
+    }
+};
+
+CCC_REGISTER_PLUGIN(ThreadOptPlugin)
+EOF
+c++ -std=c++20 -shared -fPIC -fvisibility=hidden -fno-exceptions -fno-rtti \
+    -Wl,--version-script="$SRC_DIR/cmake/plugin_exports.map" \
+    -I"$SRC_DIR/include" -I"$BUILD_DIR/generated" -I"$BUILD_DIR/generated/contracts" \
+    "$TMP_DIR/thread_opt_plugin.cpp" -o "$TMP_DIR/thread_opt_plugin.so"
+cp "$PLUGINS/cmd_receiver.so" "$TMP_DIR/cmd_receiver.so"
+
+cat > "$TMP_DIR/opt_unwired.lua" <<'EOF'
+return {
+    threads = { { id = "worker", hz = 200, allow_heap = false } },
+    plugins = { { id = "p", plugin = "thread_opt_plugin.so", thread = "worker" } },
+}
+EOF
+"$HOST" "$TMP_DIR/opt_unwired.lua" --plugin-dir "$TMP_DIR" --ticks 2 >"$TMP_DIR/opt_unwired.txt"
+grep -q "on_thread_start tl_was=0" "$TMP_DIR/opt_unwired.txt"
+grep -q "tick tl=42 opt_valid=0" "$TMP_DIR/opt_unwired.txt"
+grep -q "on_thread_stop tl=42" "$TMP_DIR/opt_unwired.txt"
+
+"$HOST" "$TMP_DIR/opt_unwired.lua" --plugin-dir "$TMP_DIR" --replay --ticks 2 >"$TMP_DIR/opt_replay.txt"
+grep -q "on_thread_start tl_was=100" "$TMP_DIR/opt_replay.txt"
+grep -q "tick tl=42 opt_valid=0" "$TMP_DIR/opt_replay.txt"
+grep -q "on_thread_stop tl=42" "$TMP_DIR/opt_replay.txt"
+
+cat > "$TMP_DIR/opt_wired.lua" <<'EOF'
+return {
+    threads = { { id = "worker", hz = 200, allow_heap = false } },
+    plugins = {
+        { id = "recv", plugin = "cmd_receiver.so", thread = "worker" },
+        { id = "p",    plugin = "thread_opt_plugin.so", thread = "worker" },
+    },
+    wires = {
+        { from = "recv.cmd", to = "p.opt_cmd" },
+    },
+}
+EOF
+"$HOST" "$TMP_DIR/opt_wired.lua" --plugin-dir "$TMP_DIR" --ticks 2 >"$TMP_DIR/opt_wired.txt"
+grep -q "tick tl=42 opt_valid=1" "$TMP_DIR/opt_wired.txt"
+grep -q "set_velocity seq=1 lin=1.50 ang=0.25" "$TMP_DIR/opt_wired.txt"
+echo "PASS: on_thread_start/on_thread_stop worker-thread hooks and ccc::uses_optional passed!"
+
+# 18d. Memory budget attribution across `provides` boundaries (async bridge rx -> heap sink)
+cat > "$TMP_DIR/budget_sink.cpp" <<'EOF'
+#include "ccc/plugin_cpp.hpp"
+#include "robot_cmd.h"
+#include <cstdlib>
+#include <cstring>
+#include <cstdio>
+
+using namespace robot_cmd::v1;
+
+struct BudgetSink {
+    static constexpr const char* kName = "budget_sink";
+    static constexpr CccMemoryTier kTier = CCC_MEM_USES_HEAP;
+
+    static constexpr auto interfaces() {
+        return ccc::interfaces(
+            ccc::provides("cmd_in", ROBOT_CMD_V1_CONTRACT_REF)
+        );
+    }
+
+    void* big_buf = nullptr;
+    uint32_t rx_count = 0;
+
+    bool init(ccc::Context& ctx, ccc::Config&) {
+        return ctx.provide<IRobotCmd>("cmd_in", this);
+    }
+
+    bool set_velocity(VelocityCmd cmd) {
+        (void)cmd;
+        ++rx_count;
+        if (!big_buf) {
+            constexpr size_t kBytes = 20u * 1024u * 1024u; // 20 MB > default 16 MB bridge budget
+            big_buf = std::malloc(kBytes);
+            if (!big_buf) return false;
+            std::memset(big_buf, 0x5A, 4096);
+        }
+        return true;
+    }
+
+    bool set_led(LedCmd cmd) { (void)cmd; return true; }
+
+    void shutdown(ccc::Context& ctx) {
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), "budget_sink shutdown rx=%u allocated=%d",
+                      rx_count, big_buf ? 1 : 0);
+        ctx.info(buf);
+        if (big_buf) {
+            std::free(big_buf);
+            big_buf = nullptr;
+        }
+    }
+};
+
+CCC_REGISTER_PLUGIN(BudgetSink)
+EOF
+c++ -std=c++20 -shared -fPIC -fvisibility=hidden -fno-exceptions -fno-rtti \
+    -Wl,--version-script="$SRC_DIR/cmake/plugin_exports.map" \
+    -I"$SRC_DIR/include" -I"$BUILD_DIR/generated" -I"$BUILD_DIR/generated/contracts" \
+    "$TMP_DIR/budget_sink.cpp" -o "$TMP_DIR/budget_sink.so"
+cp "$PLUGINS/cmd_sender.so" "$TMP_DIR/cmd_sender.so"
+cp "$PLUGINS/robot_cmd_tx.so" "$TMP_DIR/robot_cmd_tx.so"
+cp "$PLUGINS/robot_cmd_rx.so" "$TMP_DIR/robot_cmd_rx.so"
+
+cat > "$TMP_DIR/budget_pass.lua" <<'EOF'
+return {
+    threads = {
+        { id = "t_tx", hz = 200, allow_heap = false },
+        { id = "t_rx", hz = 200, allow_heap = true },
+    },
+    plugins = {
+        { id = "sender", plugin = "cmd_sender.so", thread = "t_tx" },
+        { id = "sink",   plugin = "budget_sink.so", thread = "t_rx", budget = { max_host_mb = 64 } },
+    },
+    wires = {
+        { from = "sink.cmd_in", to = "sender.cmd", bridge = "robot_cmd", queue_depth = 16 },
+    },
+}
+EOF
+"$HOST" "$TMP_DIR/budget_pass.lua" --plugin-dir "$TMP_DIR" --replay --ticks 3 >"$TMP_DIR/budget_pass.txt"
+grep -Eq "budget_sink shutdown rx=[1-9][0-9]* allocated=1" "$TMP_DIR/budget_pass.txt"
+
+cat > "$TMP_DIR/budget_fail.lua" <<'EOF'
+return {
+    threads = {
+        { id = "t_tx", hz = 200, allow_heap = false },
+        { id = "t_rx", hz = 200, allow_heap = true },
+    },
+    plugins = {
+        { id = "sender", plugin = "cmd_sender.so", thread = "t_tx" },
+        { id = "sink",   plugin = "budget_sink.so", thread = "t_rx", budget = { max_host_mb = 8 } },
+    },
+    wires = {
+        { from = "sink.cmd_in", to = "sender.cmd", bridge = "robot_cmd", queue_depth = 16 },
+    },
+}
+EOF
+expect_fail "Sink callback exceeding its own max_host_mb=8 via async bridge is attributed to sink" \
+    "$HOST" "$TMP_DIR/budget_fail.lua" --plugin-dir "$TMP_DIR" --replay --ticks 3
+grep -q "\[MEM HARD LIMIT\] Node 'sink'" "$TMP_DIR/out.txt"
+echo "PASS: Memory budget attribution across provides boundaries (including async *_rx bridge) passed!"
+
+echo "PASS: All 18 test groups passed!"

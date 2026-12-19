@@ -424,8 +424,11 @@ struct OutEdge {
     bool active_when = true;
 };
 
+struct LoadedNode;
+
 struct PortEndpointImpl {
     std::string owner_node;
+    LoadedNode* owner_ptr = nullptr;
     std::string name;
     CccPortDir dir = CCC_PORT_IN;
     std::string contract_name;
@@ -601,7 +604,16 @@ bool cb_get_service(void* host_ctx, const char* port_name, CccServiceBinding* ou
     if (!prov || !prov->svc_vtable) return false;
     out_binding->vtable = prov->svc_vtable;
     out_binding->self = prov->svc_self;
+    out_binding->owner = prov->owner_ptr ? static_cast<void*>(&prov->owner_ptr->alloc_tracker) : nullptr;
     return true;
+}
+
+void* cb_enter_service_scope(void* /*host_ctx*/, void* callee_owner) {
+    return static_cast<void*>(swap_thread_alloc_tracker(static_cast<PluginAllocTracker*>(callee_owner)));
+}
+
+void cb_leave_service_scope(void* /*host_ctx*/, void* prev_scope) {
+    (void)swap_thread_alloc_tracker(static_cast<PluginAllocTracker*>(prev_scope));
 }
 
 bool cb_cfg_get_i64(CccConfigHandle cfg, const char* key, int64_t* out_val) {
@@ -1151,6 +1163,7 @@ bool Engine::load_and_validate(const SystemSpec& spec,
 
             auto ep = std::make_unique<PortEndpointImpl>();
             ep->owner_node = nspec.id;
+            ep->owner_ptr = node.get();
             ep->name = p.name;
             ep->dir = p.dir;
             ep->contract_name = approved_name;
@@ -1181,6 +1194,8 @@ bool Engine::load_and_validate(const SystemSpec& spec,
             &cb_rand_u64,
             &cb_register_wire_tap,
             &cb_get_stop_fd,
+            &cb_enter_service_scope,
+            &cb_leave_service_scope,
             node.get(),
         };
 
@@ -1710,6 +1725,50 @@ bool Engine::run(const RunOptions& opts, std::vector<std::string>& errors) {
         bool did_rewind = false;
         size_t pkt_cursor = 0;
 
+        // Invoke optional on_thread_start() hooks sequentially before first tick in replay mode
+        std::vector<LoadedNode*> replay_started;
+        for (const auto& id : impl_->node_order) {
+            auto& node = impl_->nodes[id];
+            if (node->desc->on_thread_start) {
+                bool ok = false;
+                {
+                    PluginAllocGuard alloc_guard(&node->alloc_tracker, /*in_tick=*/false);
+                    ok = node->desc->on_thread_start(node->instance, &node->core_api);
+                }
+                if (!ok) {
+                    errors.push_back("Node '" + id + "' on_thread_start() failed.");
+                    for (auto it = replay_started.rbegin(); it != replay_started.rend(); ++it) {
+                        if ((*it)->desc->on_thread_stop) {
+                            PluginAllocGuard stop_guard(&(*it)->alloc_tracker, /*in_tick=*/false);
+                            (*it)->desc->on_thread_stop((*it)->instance, &(*it)->core_api);
+                        }
+                    }
+                    return false;
+                }
+                if (node->alloc_tracker.hard_tripped.load(std::memory_order_relaxed)) {
+                    errors.push_back("Node '" + id + "' exceeded max_host_mb hard limit during on_thread_start().");
+                    for (auto it = replay_started.rbegin(); it != replay_started.rend(); ++it) {
+                        if ((*it)->desc->on_thread_stop) {
+                            PluginAllocGuard stop_guard(&(*it)->alloc_tracker, /*in_tick=*/false);
+                            (*it)->desc->on_thread_stop((*it)->instance, &(*it)->core_api);
+                        }
+                    }
+                    return false;
+                }
+            }
+            replay_started.push_back(node.get());
+        }
+
+        auto stop_replay_threads = [&]() {
+            for (auto it = replay_started.rbegin(); it != replay_started.rend(); ++it) {
+                if ((*it)->desc->on_thread_stop) {
+                    PluginAllocGuard stop_guard(&(*it)->alloc_tracker, /*in_tick=*/false);
+                    (*it)->desc->on_thread_stop((*it)->instance, &(*it)->core_api);
+                }
+            }
+            replay_started.clear();
+        };
+
         for (int t = 1; t <= target_ticks && !g_stop_requested.load(); ++t) {
             uint64_t cur_tick = impl_->shared.current_tick.load(std::memory_order_relaxed) + 1;
             impl_->shared.current_tick.store(cur_tick, std::memory_order_relaxed);
@@ -1753,10 +1812,12 @@ bool Engine::run(const RunOptions& opts, std::vector<std::string>& errors) {
                     node->metrics.record_tick(elapsed_ns);
                     if (node->alloc_tracker.init_only_tripped.load(std::memory_order_relaxed)) {
                         errors.push_back("Node '" + id + "' (MEM_INIT_ONLY) allocated heap memory during tick().");
+                        stop_replay_threads();
                         return false;
                     }
                     if (node->alloc_tracker.hard_tripped.load(std::memory_order_relaxed)) {
                         errors.push_back("Node '" + id + "' exceeded max_host_mb hard limit during tick().");
+                        stop_replay_threads();
                         return false;
                     }
                     if (node->spec.max_tick_ms > 0.0) {
@@ -1779,6 +1840,21 @@ bool Engine::run(const RunOptions& opts, std::vector<std::string>& errors) {
                             }
                         }
                     }
+                }
+            }
+
+            // Check memory traps on all nodes (including tickless `provides` sinks)
+            for (const auto& id : impl_->node_order) {
+                auto& node = impl_->nodes[id];
+                if (node->alloc_tracker.init_only_tripped.load(std::memory_order_relaxed)) {
+                    errors.push_back("Node '" + id + "' (MEM_INIT_ONLY) allocated heap memory during tick().");
+                    stop_replay_threads();
+                    return false;
+                }
+                if (node->alloc_tracker.hard_tripped.load(std::memory_order_relaxed)) {
+                    errors.push_back("Node '" + id + "' exceeded max_host_mb hard limit during tick().");
+                    stop_replay_threads();
+                    return false;
                 }
             }
 
@@ -1832,6 +1908,7 @@ bool Engine::run(const RunOptions& opts, std::vector<std::string>& errors) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(opts.replay_pace_ms));
             }
         }
+        stop_replay_threads();
     } else {
         // Live Threaded Mode: PREEMPT_RT hooks, lock-free RT logging,
         // drift-free clock_nanosleep, and deterministic wave-ordered safe shutdown.
@@ -1985,8 +2062,40 @@ bool Engine::run(const RunOptions& opts, std::vector<std::string>& errors) {
                 }
 #endif
 
+                // Invoke optional on_thread_start() hooks on this worker thread before the first tick
+                std::vector<LoadedNode*> started_nodes;
+                bool start_ok = true;
+                for (LoadedNode* n : nodes_on_thr) {
+                    if (n->desc->on_thread_start) {
+                        bool ok = false;
+                        {
+                            PluginAllocGuard alloc_guard(&n->alloc_tracker, /*in_tick=*/false);
+                            ok = n->desc->on_thread_start(n->instance, &n->core_api);
+                        }
+                        if (!ok) {
+                            std::lock_guard<std::mutex> lk(worker_err_mu);
+                            worker_errors.push_back("Node '" + n->spec.id + "' on_thread_start() failed.");
+                            fatal_error.store(true, std::memory_order_release);
+                            g_stop_requested.store(true);
+                            start_ok = false;
+                            break;
+                        }
+                        if (n->alloc_tracker.hard_tripped.load(std::memory_order_relaxed)) {
+                            std::lock_guard<std::mutex> lk(worker_err_mu);
+                            worker_errors.push_back("Node '" + n->spec.id +
+                                                    "' exceeded max_host_mb hard limit during on_thread_start().");
+                            fatal_error.store(true, std::memory_order_release);
+                            g_stop_requested.store(true);
+                            start_ok = false;
+                            break;
+                        }
+                    }
+                    started_nodes.push_back(n);
+                }
+
                 uint64_t ticks = 0;
-                while (!wc->stop_flag.load(std::memory_order_acquire) &&
+                while (start_ok &&
+                       !wc->stop_flag.load(std::memory_order_acquire) &&
                        !g_stop_requested.load(std::memory_order_acquire)) {
                     for (LoadedNode* n : nodes_on_thr) {
                         if (n->desc->tick) {
@@ -2035,6 +2144,28 @@ bool Engine::run(const RunOptions& opts, std::vector<std::string>& errors) {
                         }
                     }
 
+                    // Check memory traps on all nodes on this thread (including tickless `provides` sinks)
+                    if (!fatal_error.load(std::memory_order_acquire)) {
+                        for (LoadedNode* n : nodes_on_thr) {
+                            if (n->alloc_tracker.init_only_tripped.load(std::memory_order_relaxed)) {
+                                std::lock_guard<std::mutex> lk(worker_err_mu);
+                                worker_errors.push_back("Node '" + n->spec.id +
+                                                        "' (MEM_INIT_ONLY) allocated heap memory during tick().");
+                                fatal_error.store(true, std::memory_order_release);
+                                g_stop_requested.store(true);
+                                break;
+                            }
+                            if (n->alloc_tracker.hard_tripped.load(std::memory_order_relaxed)) {
+                                std::lock_guard<std::mutex> lk(worker_err_mu);
+                                worker_errors.push_back("Node '" + n->spec.id +
+                                                        "' exceeded max_host_mb hard limit during tick().");
+                                fatal_error.store(true, std::memory_order_release);
+                                g_stop_requested.store(true);
+                                break;
+                            }
+                        }
+                    }
+
                     ++ticks;
                     wc->ticks_done.store(ticks, std::memory_order_release);
                     wc->metrics->ticks.store(ticks, std::memory_order_relaxed);
@@ -2064,6 +2195,14 @@ bool Engine::run(const RunOptions& opts, std::vector<std::string>& errors) {
 #else
                         std::this_thread::sleep_for(std::chrono::nanoseconds(period_ns));
 #endif
+                    }
+                }
+                // Invoke optional on_thread_stop() hooks on this worker thread before exiting
+                for (auto it = started_nodes.rbegin(); it != started_nodes.rend(); ++it) {
+                    LoadedNode* n = *it;
+                    if (n->desc->on_thread_stop) {
+                        PluginAllocGuard stop_guard(&n->alloc_tracker, /*in_tick=*/false);
+                        n->desc->on_thread_stop(n->instance, &n->core_api);
                     }
                 }
                 wc->exited.store(true, std::memory_order_release);

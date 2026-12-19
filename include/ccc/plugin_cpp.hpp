@@ -95,6 +95,12 @@ constexpr CccPortDescriptor uses(const char* name,
     return detail::make_port_desc(name, CCC_PORT_SERVICE_REQ, ref.name, ref.version, ref.sha256, 0, domain, optional);
 }
 
+constexpr CccPortDescriptor uses_optional(const char* name,
+                                         const CccContractRef& ref,
+                                         CccMemoryDomain domain = CCC_MEM_HOST) {
+    return uses(name, ref, /*optional=*/true, domain);
+}
+
 template <typename... Ts>
 constexpr std::array<CccPortDescriptor, sizeof...(Ts)> interfaces(Ts... ps) {
     return {ps...};
@@ -104,7 +110,20 @@ template <typename Vtable, typename Handle>
 struct InterfaceRef {
     const Vtable* vtable = nullptr;
     Handle self = nullptr;
+    const CccCoreApi* core = nullptr;
+    void* owner = nullptr;
     bool valid() const { return vtable != nullptr; }
+    void* enter_scope() const {
+        if (core && core->enter_service_scope && owner) {
+            return core->enter_service_scope(core->host_ctx, owner);
+        }
+        return nullptr;
+    }
+    void leave_scope(void* prev) const {
+        if (core && core->leave_service_scope && owner) {
+            core->leave_service_scope(core->host_ctx, prev);
+        }
+    }
 };
 
 // ----------------------------------------------------------------------------
@@ -251,7 +270,11 @@ public:
         CccServiceBinding b{};
         if (!core_->get_service(core_->host_ctx, name, &b)) return {};
         return ClientT{static_cast<const typename ClientT::Vtable*>(b.vtable),
-                       static_cast<typename ClientT::Handle>(b.self)};
+                       static_cast<typename ClientT::Handle>(b.self),
+                       core_->enter_service_scope,
+                       core_->leave_service_scope,
+                       core_->host_ctx,
+                       b.owner};
     }
 
     template <typename Vtable, typename Impl>
@@ -265,7 +288,7 @@ public:
     InterfaceRef<Vtable, Handle> use(const char* name) const {
         CccServiceBinding b{};
         if (!core_->get_service(core_->host_ctx, name, &b)) return {};
-        return {static_cast<const Vtable*>(b.vtable), static_cast<Handle>(b.self)};
+        return {static_cast<const Vtable*>(b.vtable), static_cast<Handle>(b.self), core_, b.owner};
     }
 
     template <typename Vtable>
@@ -322,6 +345,23 @@ private:
 // ----------------------------------------------------------------------------
 // Plugin Descriptor Adapter (generates C-ABI trampolines automatically)
 // ----------------------------------------------------------------------------
+// Lifecycle Threading Contract:
+//   - init(Context&, Config&)        : Runs on the MAIN thread during topology startup
+//                                      (bind ports/services, parse config, allocate
+//                                      thread-agnostic state).
+//   - on_thread_start(Context&)      : Optional. Runs on the plugin's ASSIGNED WORKER
+//                                      THREAD right before the first tick() (create
+//                                      thread-affine resources like OpenGL/SDL2 contexts,
+//                                      GPU queues, or thread-local state). May return
+//                                      `void` or `bool` (false aborts startup).
+//   - tick(Context&)                 : Optional. Runs repeatedly on the worker thread.
+//   - on_thread_stop(Context&)       : Optional. Runs on the worker thread after the
+//                                      final tick() and before thread exit (destroy
+//                                      thread-affine resources created in on_thread_start).
+//   - shutdown(Context&)             : Optional. Runs on the MAIN thread after all
+//                                      worker threads have joined.
+//   (In single-threaded `--replay` mode, all hooks run sequentially on the main thread
+//   in the exact same order: init -> on_thread_start -> tick* -> on_thread_stop -> shutdown.)
 namespace detail {
 
 template <typename T>
@@ -334,6 +374,22 @@ concept HasInit = requires(T& t, Context& c, Config& cfg) {
 
 template <typename T>
 concept HasShutdown = requires(T& t, Context& c) { t.shutdown(c); };
+
+template <typename T>
+concept HasOnThreadStartBool = requires(T& t, Context& c) {
+    { t.on_thread_start(c) } -> std::convertible_to<bool>;
+};
+
+template <typename T>
+concept HasOnThreadStartVoid = requires(T& t, Context& c) {
+    { t.on_thread_start(c) } -> std::same_as<void>;
+};
+
+template <typename T>
+concept HasOnThreadStart = HasOnThreadStartBool<T> || HasOnThreadStartVoid<T>;
+
+template <typename T>
+concept HasOnThreadStop = requires(T& t, Context& c) { t.on_thread_stop(c); };
 
 template <typename T>
 concept HasSaveState = requires(T& t, CccWriteBuffer* out) {
@@ -404,6 +460,26 @@ struct PluginAdapter {
         }
     }
 
+    static bool on_thread_start_trampoline(CccPluginHandle self, const CccCoreApi* core) {
+        if constexpr (detail::HasOnThreadStartBool<PluginT>) {
+            Context ctx(core);
+            return reinterpret_cast<PluginT*>(self)->on_thread_start(ctx);
+        } else if constexpr (detail::HasOnThreadStartVoid<PluginT>) {
+            Context ctx(core);
+            reinterpret_cast<PluginT*>(self)->on_thread_start(ctx);
+            return true;
+        } else {
+            return true;
+        }
+    }
+
+    static void on_thread_stop_trampoline(CccPluginHandle self, const CccCoreApi* core) {
+        if constexpr (detail::HasOnThreadStop<PluginT>) {
+            Context ctx(core);
+            reinterpret_cast<PluginT*>(self)->on_thread_stop(ctx);
+        }
+    }
+
     static const CccPluginDescriptor* describe() {
         static constexpr auto kPortArray = []() {
             if constexpr (detail::HasInterfaces<PluginT>) return PluginT::interfaces();
@@ -424,6 +500,8 @@ struct PluginAdapter {
             &shutdown_trampoline,
             detail::HasSaveState<PluginT> ? &save_state_trampoline : nullptr,
             detail::HasLoadState<PluginT> ? &load_state_trampoline : nullptr,
+            detail::HasOnThreadStart<PluginT> ? &on_thread_start_trampoline : nullptr,
+            detail::HasOnThreadStop<PluginT> ? &on_thread_stop_trampoline : nullptr,
         };
         return &kDesc;
     }

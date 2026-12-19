@@ -376,6 +376,19 @@ bool parse_wire_entry(lua_State* L, int tbl_idx, LuaParseCtx& ctx, std::string& 
         rx_node.id = rx_id;
         rx_node.plugin_path = ctx.resolve_plugin_path(bridge + "_rx.so");
 
+        // Optional budget = { max_host_mb = N } override for async bridge nodes
+        lua_getfield(L, abs_idx, "budget");
+        if (lua_istable(L, -1)) {
+            lua_getfield(L, -1, "max_host_mb");
+            if (lua_isnumber(L, -1)) {
+                size_t mb = static_cast<size_t>(lua_tointeger(L, -1));
+                tx_node.max_host_mb = mb;
+                rx_node.max_host_mb = mb;
+            }
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 1);
+
         if (mode == "push") {
             tx_node.thread_name = cons_thread;
             rx_node.thread_name = prov_thread;
