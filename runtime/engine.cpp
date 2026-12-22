@@ -416,7 +416,198 @@ struct RuntimeShared {
     std::mutex rec_mu;
     bool recording = false;
     std::vector<RecordedPacket> recorded_packets;
+
+    // Conditional wire breakpoint (break_if) frozen state
+    std::atomic<bool> breakpoint_hit{false};
+    std::mutex bp_mu;
+    uint64_t bp_tick = 0;
+    uint64_t bp_timestamp_ns = 0;
+    std::string bp_src_node;
+    std::string bp_src_port;
+    std::string bp_summary;
+    std::string bp_dump_path;
+    std::vector<uint8_t> bp_payload;
 };
+
+struct ActiveBreakpoint {
+    std::string field_name;
+    size_t byte_offset = 0;
+    BreakFieldType field_type = BreakFieldType::F32;
+    BreakCompareOp op = BreakCompareOp::Gt;
+    double value = 0.0;
+    std::string dump_path;
+};
+
+size_t break_field_size(BreakFieldType t) {
+    switch (t) {
+        case BreakFieldType::U8:
+        case BreakFieldType::I8:  return 1;
+        case BreakFieldType::U16:
+        case BreakFieldType::I16: return 2;
+        case BreakFieldType::U32:
+        case BreakFieldType::I32:
+        case BreakFieldType::F32: return 4;
+        case BreakFieldType::U64:
+        case BreakFieldType::I64:
+        case BreakFieldType::F64: return 8;
+    }
+    return 4;
+}
+
+const char* break_op_str(BreakCompareOp op) {
+    switch (op) {
+        case BreakCompareOp::Gt: return ">";
+        case BreakCompareOp::Ge: return ">=";
+        case BreakCompareOp::Lt: return "<";
+        case BreakCompareOp::Le: return "<=";
+        case BreakCompareOp::Eq: return "==";
+        case BreakCompareOp::Ne: return "!=";
+    }
+    return ">";
+}
+
+bool parse_primitive_layout(const std::string& type_str,
+                            size_t& out_size,
+                            size_t& out_align,
+                            bool& out_is_scalar,
+                            BreakFieldType& out_bft) {
+    out_is_scalar = true;
+    if (type_str == "u8" || type_str == "bool") { out_size = 1; out_align = 1; out_bft = BreakFieldType::U8; return true; }
+    if (type_str == "i8")  { out_size = 1; out_align = 1; out_bft = BreakFieldType::I8;  return true; }
+    if (type_str == "u16") { out_size = 2; out_align = 2; out_bft = BreakFieldType::U16; return true; }
+    if (type_str == "i16") { out_size = 2; out_align = 2; out_bft = BreakFieldType::I16; return true; }
+    if (type_str == "u32") { out_size = 4; out_align = 4; out_bft = BreakFieldType::U32; return true; }
+    if (type_str == "i32") { out_size = 4; out_align = 4; out_bft = BreakFieldType::I32; return true; }
+    if (type_str == "f32") { out_size = 4; out_align = 4; out_bft = BreakFieldType::F32; return true; }
+    if (type_str == "u64" || type_str == "TimestampNs") { out_size = 8; out_align = 8; out_bft = BreakFieldType::U64; return true; }
+    if (type_str == "i64") { out_size = 8; out_align = 8; out_bft = BreakFieldType::I64; return true; }
+    if (type_str == "f64") { out_size = 8; out_align = 8; out_bft = BreakFieldType::F64; return true; }
+    out_is_scalar = false;
+    if (type_str == "Vec3f") { out_size = 12; out_align = 4; return true; }
+    if (type_str == "Quatf") { out_size = 16; out_align = 4; return true; }
+    return false;
+}
+
+bool resolve_schema_field(const char* canonical_schema,
+                          size_t element_size,
+                          const std::string& field_name,
+                          size_t& out_offset,
+                          BreakFieldType& out_type) {
+    if (!canonical_schema) return false;
+    std::istringstream iss(canonical_schema);
+    std::string line;
+    struct StructInfo {
+        size_t size = 0;
+        size_t align = 1;
+        bool has_field = false;
+        size_t field_offset = 0;
+        BreakFieldType field_type = BreakFieldType::F32;
+    };
+    std::map<std::string, StructInfo> structs;
+    StructInfo fallback_match;
+    bool have_fallback = false;
+
+    while (std::getline(iss, line)) {
+        if (line.rfind("data:", 0) != 0) continue;
+        auto lbrace = line.find('{');
+        auto rbrace = line.find('}');
+        if (lbrace == std::string::npos || rbrace == std::string::npos || rbrace <= lbrace) continue;
+        std::string sname = line.substr(5, lbrace - 5);
+        std::string body = line.substr(lbrace + 1, rbrace - lbrace - 1);
+
+        StructInfo si;
+        size_t cur = 0;
+        size_t max_align = 1;
+        size_t pos = 0;
+        while (pos < body.size()) {
+            auto semi = body.find(';', pos);
+            if (semi == std::string::npos) break;
+            std::string entry = body.substr(pos, semi - pos);
+            pos = semi + 1;
+            auto colon = entry.find(':');
+            if (colon == std::string::npos) continue;
+            std::string fname = entry.substr(0, colon);
+            std::string ftype = entry.substr(colon + 1);
+
+            size_t arr_count = 1;
+            auto lbr = ftype.find('[');
+            auto rbr = ftype.find(']');
+            if (lbr != std::string::npos && rbr != std::string::npos && rbr > lbr) {
+                arr_count = static_cast<size_t>(std::strtoull(ftype.substr(lbr + 1, rbr - lbr - 1).c_str(), nullptr, 10));
+                ftype = ftype.substr(0, lbr);
+            }
+
+            size_t fsize = 0, falign = 1;
+            bool is_scalar = false;
+            BreakFieldType bft = BreakFieldType::F32;
+            if (!parse_primitive_layout(ftype, fsize, falign, is_scalar, bft)) {
+                auto sit = structs.find(ftype);
+                if (sit != structs.end()) {
+                    fsize = sit->second.size;
+                    falign = sit->second.align;
+                } else {
+                    break;
+                }
+            }
+            if (falign > 1) cur = (cur + falign - 1) & ~(falign - 1);
+            if (falign > max_align) max_align = falign;
+            if (fname == field_name && is_scalar && arr_count == 1) {
+                si.has_field = true;
+                si.field_offset = cur;
+                si.field_type = bft;
+            }
+            cur += fsize * arr_count;
+        }
+        if (max_align > 1) cur = (cur + max_align - 1) & ~(max_align - 1);
+        si.size = cur;
+        si.align = max_align;
+        structs[sname] = si;
+        if (si.has_field) {
+            if (si.size == element_size) {
+                out_offset = si.field_offset;
+                out_type = si.field_type;
+                return true;
+            }
+            fallback_match = si;
+            have_fallback = true;
+        }
+    }
+    if (have_fallback) {
+        out_offset = fallback_match.field_offset;
+        out_type = fallback_match.field_type;
+        return true;
+    }
+    return false;
+}
+
+bool evaluate_breakpoint(const ActiveBreakpoint& bp, const void* data, size_t bytes, double& out_actual) {
+    const size_t fsz = break_field_size(bp.field_type);
+    if (bp.byte_offset + fsz > bytes) return false;
+    const auto* p = static_cast<const uint8_t*>(data) + bp.byte_offset;
+    double val = 0.0;
+    switch (bp.field_type) {
+        case BreakFieldType::F32: { float v;    std::memcpy(&v, p, sizeof(v)); val = static_cast<double>(v); break; }
+        case BreakFieldType::F64: { double v;   std::memcpy(&v, p, sizeof(v)); val = v; break; }
+        case BreakFieldType::U32: { uint32_t v; std::memcpy(&v, p, sizeof(v)); val = static_cast<double>(v); break; }
+        case BreakFieldType::I32: { int32_t v;  std::memcpy(&v, p, sizeof(v)); val = static_cast<double>(v); break; }
+        case BreakFieldType::U64: { uint64_t v; std::memcpy(&v, p, sizeof(v)); val = static_cast<double>(v); break; }
+        case BreakFieldType::I64: { int64_t v;  std::memcpy(&v, p, sizeof(v)); val = static_cast<double>(v); break; }
+        case BreakFieldType::U8:  { uint8_t v;  std::memcpy(&v, p, sizeof(v)); val = static_cast<double>(v); break; }
+        case BreakFieldType::I8:  { int8_t v;   std::memcpy(&v, p, sizeof(v)); val = static_cast<double>(v); break; }
+        case BreakFieldType::U16: { uint16_t v; std::memcpy(&v, p, sizeof(v)); val = static_cast<double>(v); break; }
+        case BreakFieldType::I16: { int16_t v;  std::memcpy(&v, p, sizeof(v)); val = static_cast<double>(v); break; }
+    }
+    out_actual = val;
+    switch (bp.op) {
+        case BreakCompareOp::Gt: return val >  bp.value;
+        case BreakCompareOp::Ge: return val >= bp.value;
+        case BreakCompareOp::Lt: return val <  bp.value;
+        case BreakCompareOp::Le: return val <= bp.value;
+        case BreakCompareOp::Eq: return val == bp.value;
+        case BreakCompareOp::Ne: return val != bp.value;
+    }
+    return false;
+}
 
 struct OutEdge {
     std::shared_ptr<SpscRingQueue> queue;
@@ -440,6 +631,9 @@ struct PortEndpointImpl {
     int drop_every = 0;
     int freeze_after = 0;
     int publish_count = 0;
+
+    // Conditional wire breakpoints (break_if)
+    std::vector<ActiveBreakpoint> breakpoints;
 
     // For PORT_OUT: fan-out list of downstream SPSC queues (with optional fallback gate)
     std::vector<OutEdge> out_edges;
@@ -561,6 +755,30 @@ bool cb_port_publish(void* host_ctx, CccPortHandle port, const void* data, size_
             rec.byte_len = bytes;
             for (const auto& t : taps) {
                 t.cb(t.user_ctx, &rec);
+            }
+        }
+        // Evaluate conditional wire breakpoints (break_if)
+        for (const auto& bp : ep->breakpoints) {
+            double actual = 0.0;
+            if (evaluate_breakpoint(bp, data, bytes, actual)) {
+                if (!node->shared->breakpoint_hit.exchange(true, std::memory_order_acq_rel)) {
+                    std::lock_guard<std::mutex> lk(node->shared->bp_mu);
+                    node->shared->bp_tick = node->shared->current_tick.load(std::memory_order_relaxed);
+                    node->shared->bp_timestamp_ns = ts;
+                    node->shared->bp_src_node = ep->owner_node;
+                    node->shared->bp_src_port = ep->name;
+                    node->shared->bp_dump_path = bp.dump_path;
+                    node->shared->bp_payload.resize(bytes);
+                    std::memcpy(node->shared->bp_payload.data(), data, bytes);
+                    char sbuf[160];
+                    const std::string label = bp.field_name.empty()
+                        ? ("offset+" + std::to_string(bp.byte_offset))
+                        : bp.field_name;
+                    std::snprintf(sbuf, sizeof(sbuf), "%s=%.4f %s %.4f",
+                                  label.c_str(), actual, break_op_str(bp.op), bp.value);
+                    node->shared->bp_summary = sbuf;
+                }
+                break;
             }
         }
     }
@@ -1071,6 +1289,20 @@ bool Engine::load_and_validate(const SystemSpec& spec,
             continue;
         }
 
+        // Live Shadow Mode (Ghost Node) safety enforcement: forbid hardware/side-effect capabilities
+        if (nspec.shadow) {
+            constexpr uint32_t kForbiddenShadowCaps =
+                CCC_CAP_DEVICE_IO | CCC_CAP_NETWORK | CCC_CAP_FILESYSTEM;
+            if (((nspec.granted_caps | desc->capabilities) & kForbiddenShadowCaps) != 0) {
+                errors.push_back("Shadow mode violation: ghost node '" + nspec.id +
+                                 "' cannot hold hardware/IO capabilities (CAP_DEVICE_IO, CAP_NETWORK, CAP_FILESYSTEM).");
+                dlclose(handle);
+                continue;
+            }
+            std::cout << "[SHADOW] Ghost node '" << nspec.id
+                      << "' active (isolated arena, hardware/IO caps forbidden)\n";
+        }
+
         auto node = std::make_unique<LoadedNode>();
         node->spec = nspec;
         node->dl_handle = handle;
@@ -1220,6 +1452,47 @@ bool Engine::load_and_validate(const SystemSpec& spec,
         ep->freeze_after = fi.freeze_after;
     }
 
+    // 3b. Attach conditional wire breakpoints (break_if)
+    for (const auto& bp : spec.breakpoints) {
+        auto it = impl_->nodes.find(bp.src_node);
+        if (it == impl_->nodes.end() || !it->second->ports.count(bp.src_port)) {
+            errors.push_back("break_if references unknown port '" + bp.src_node + "." + bp.src_port + "'");
+            continue;
+        }
+        auto& ep = it->second->ports[bp.src_port];
+        if (ep->dir != CCC_PORT_OUT) {
+            errors.push_back("break_if target '" + bp.src_node + "." + bp.src_port + "' must be an output port");
+            continue;
+        }
+        ActiveBreakpoint abp;
+        abp.field_name = bp.field_name;
+        abp.op = bp.op;
+        abp.value = bp.value;
+        abp.dump_path = bp.dump_path;
+
+        if (bp.has_explicit_offset && bp.has_explicit_type) {
+            abp.byte_offset = bp.byte_offset;
+            abp.field_type = bp.field_type;
+        } else {
+            const CccApprovedContract* approved = find_approved_contract(ep->contract_sha256);
+            if (!approved || !approved->canonical_schema ||
+                !resolve_schema_field(approved->canonical_schema, ep->element_size,
+                                      bp.field_name, abp.byte_offset, abp.field_type)) {
+                errors.push_back("break_if could not resolve field '" + bp.field_name +
+                                 "' on port '" + bp.src_node + "." + bp.src_port +
+                                 "' (provide explicit offset and type if using external contract)");
+                continue;
+            }
+        }
+        if (abp.byte_offset + break_field_size(abp.field_type) > ep->element_size) {
+            errors.push_back("break_if field '" + bp.field_name + "' exceeds element_size (" +
+                             std::to_string(ep->element_size) + "B) on port '" +
+                             bp.src_node + "." + bp.src_port + "'");
+            continue;
+        }
+        ep->breakpoints.push_back(std::move(abp));
+    }
+
     // 4. Validate & materialize wires (including optional atomic fallback wires)
     std::map<std::string, std::set<std::string>> adj;
     std::map<std::string, int> indegree;
@@ -1274,10 +1547,19 @@ bool Engine::load_and_validate(const SystemSpec& spec,
 
         if (is_data_wire) {
             if (src_it->second->spec.thread_name == dst_it->second->spec.thread_name) {
-                bool justified = w.allow_same_thread || !w.fallback_node.empty();
+                bool justified = w.allow_same_thread || !w.fallback_node.empty() ||
+                                 src_it->second->spec.shadow || dst_it->second->spec.shadow;
                 if (!justified) {
                     for (const auto& fi : spec.fault_injectors) {
                         if (fi.src_node == w.src_node && fi.src_port == w.src_port) {
+                            justified = true;
+                            break;
+                        }
+                    }
+                }
+                if (!justified) {
+                    for (const auto& bp : spec.breakpoints) {
+                        if (bp.src_node == w.src_node && bp.src_port == w.src_port) {
                             justified = true;
                             break;
                         }
@@ -1840,7 +2122,51 @@ bool Engine::run(const RunOptions& opts, std::vector<std::string>& errors) {
                             }
                         }
                     }
+                    if (impl_->shared.breakpoint_hit.load(std::memory_order_acquire)) {
+                        break; // Freeze virtual clock immediately on conditional wire breakpoint
+                    }
                 }
+            }
+
+            if (impl_->shared.breakpoint_hit.load(std::memory_order_acquire)) {
+                std::lock_guard<std::mutex> lk(impl_->shared.bp_mu);
+                std::cout << "[BREAKPOINT] Triggered on " << impl_->shared.bp_src_node << "."
+                          << impl_->shared.bp_src_port << " at tick=" << impl_->shared.bp_tick
+                          << " virtual_clock_ns=" << impl_->shared.bp_timestamp_ns
+                          << " (" << impl_->shared.bp_summary << ")\n";
+                std::cout << "[BREAKPOINT] Frozen port payload (" << impl_->shared.bp_payload.size()
+                          << " bytes): ";
+                for (size_t bi = 0; bi < impl_->shared.bp_payload.size(); ++bi) {
+                    char hb[4];
+                    std::snprintf(hb, sizeof(hb), "%02x", impl_->shared.bp_payload[bi]);
+                    std::cout << hb;
+                }
+                std::cout << "\n";
+                std::cout << "[BREAKPOINT] Frozen arena state:\n";
+                for (const auto& nid : impl_->node_order) {
+                    auto& n = impl_->nodes[nid];
+                    std::cout << "  node=" << nid << " tier=" << n->desc->memory_tier
+                              << " arena_used=" << n->arena_offset << "B/" << n->state_arena.size() << "B";
+                    if (n->arena_offset > 0) {
+                        std::cout << " head=";
+                        size_t preview = std::min<size_t>(n->arena_offset, 16);
+                        for (size_t bi = 0; bi < preview; ++bi) {
+                            char hb[4];
+                            std::snprintf(hb, sizeof(hb), "%02x", n->state_arena[bi]);
+                            std::cout << hb;
+                        }
+                    }
+                    std::cout << "\n";
+                }
+                if (!impl_->shared.bp_dump_path.empty()) {
+                    if (save_snapshot(impl_->shared.bp_dump_path, errors)) {
+                        std::cout << "[BREAKPOINT] Saved frozen snapshot to " << impl_->shared.bp_dump_path << "\n";
+                    } else {
+                        stop_replay_threads();
+                        return false;
+                    }
+                }
+                break;
             }
 
             // Check memory traps on all nodes (including tickless `provides` sinks)

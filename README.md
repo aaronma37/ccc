@@ -41,20 +41,48 @@ The exact same `MEM_STATIC_ONLY` plugins and Layer 4 Lua table run dynamically o
 
 ## Architecture at a Glance
 
-### The 4-Layer Isolation Stack
+### The 4-Layer Dependency Graph (Levels 1–4)
+
+Every arrow below means **"depends on"** — strictly downward across layers, with **no sideways Layer 3 → Layer 3 or Layer 2 → Layer 2 edges**:
 
 ```mermaid
 flowchart TB
-    L4["<b>Layer 4: System Topology (.lua)</b><br/>Boot-only sandboxed Lua table (closed before tick 0)<br/>Declares threads, plugins, caps, budgets, and wires"]
-    L3["<b>Layer 3: Plugins (.so / sealed .o)</b><br/>Self-contained binary islands exporting ONLY <code>plugin_describe</code><br/>Zero public headers · Zero plugin-to-plugin linking"]
-    L2["<b>Layer 2: Flat Contracts (.idl → ccc_idl)</b><br/>Zero-import C-ABI <code>opaque</code>, <code>data</code>, and <code>interface</code><br/>Canonical AST SHA-256 locked in <code>contracts.lock</code>"]
-    L15["<b>Layer 1.5: Frozen Primitives</b><br/><code>TimestampNs</code> · <code>Vec3f</code> · <code>Quatf</code>"]
-    L1["<b>Layer 1: Core Host & Gatekeeper (ccc_host)</b><br/>Pre-dlopen ELF/ABI/Ed25519 verifier · SPSC queues<br/>Deterministic replay · Arena snapshots · Hot-reload · RTOS codegen"]
+    subgraph L4["Layer 4: System Topology (.lua)"]
+        SYS["<b>system.lua</b><br/>Declares threads, plugins, caps &amp; wires"]
+    end
 
-    L4 -->|"validates & wires"| L1
-    L3 -->|"implements contracts"| L2
-    L2 -->|"built-in PODs"| L15
-    L1 -->|"verifies ELF & loads"| L3
+    subgraph L3["Layer 3: Plugins (.so / sealed .o) — no Plugin → Plugin deps"]
+        P1["<b>Plugin A</b><br/>sensor.so"]
+        P2["<b>Plugin B</b><br/>controller.so"]
+        P3["<b>Plugin C</b><br/>logger.so"]
+    end
+
+    subgraph L2["Layer 2: Flat Contracts (.idl) — no Contract → Contract deps"]
+        C1["<b>Contract 1</b><br/>SensorSvc@v1"]
+        C2["<b>Contract 2</b><br/>Control@v1"]
+        C3["<b>Contract 3</b><br/>Imu@v1"]
+        C4["<b>Contract 4</b><br/>Telemetry@v1"]
+    end
+
+    subgraph L1["Layer 1: Core Host, ABI &amp; Primitives (ccc_host)"]
+        CORE["<b>Core ABI &amp; Frozen Primitives</b><br/>core_api.h · TimestampNs · Vec3f · Quatf"]
+    end
+
+    SYS --> P1
+    SYS --> P2
+    SYS --> P3
+
+    P1 --> C1
+    P1 --> C3
+    P2 --> C1
+    P2 --> C2
+    P3 --> C3
+    P3 --> C4
+
+    C1 --> CORE
+    C2 --> CORE
+    C3 --> CORE
+    C4 --> CORE
 ```
 
 **The Dependency Laws (no sideways or upward edges):**

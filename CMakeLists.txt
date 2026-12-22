@@ -159,6 +159,9 @@ ccc_add_plugin(iso_b          SOURCES examples/isolation/iso_b.cpp           STA
 
 ccc_add_plugin(slow_primary   SOURCES examples/fault_tolerance/slow_primary.cpp  CONTRACTS imu_v1)
 ccc_add_plugin(fast_fallback  SOURCES examples/fault_tolerance/fast_fallback.cpp CONTRACTS imu_v1)
+ccc_add_plugin(ctrl_live_v1   SOURCES examples/shadow_mode/ctrl_live_v1.cpp      CONTRACTS imu_v1)
+ccc_add_plugin(ctrl_shadow_v2 SOURCES examples/shadow_mode/ctrl_shadow_v2.cpp    CONTRACTS imu_v1)
+ccc_add_plugin(shadow_diff    SOURCES examples/shadow_mode/shadow_diff.cpp       CONTRACTS imu_v1)
 ccc_add_plugin(wire_tap_rec   SOURCES examples/diagnostics/wire_tap_rec.cpp)
 ccc_add_plugin(heavy_svc      SOURCES examples/heavy_service/heavy_svc.cpp)
 ccc_add_plugin(init_only_bad  SOURCES examples/confinement/init_only_bad.cpp)

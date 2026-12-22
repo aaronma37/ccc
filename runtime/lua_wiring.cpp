@@ -237,6 +237,13 @@ bool parse_plugin_entry(lua_State* L, int tbl_idx, const std::string& fallback_i
     }
     lua_pop(L, 1);
 
+    // shadow = true (Live Shadow Mode / Ghost Node)
+    lua_getfield(L, abs_idx, "shadow");
+    if (lua_isboolean(L, -1)) {
+        ns.shadow = (lua_toboolean(L, -1) != 0);
+    }
+    lua_pop(L, 1);
+
     // config = { key = val, ... }
     lua_getfield(L, abs_idx, "config");
     if (lua_istable(L, -1)) {
@@ -681,6 +688,104 @@ bool parse_root_table(lua_State* L, int root_idx, LuaParseCtx& ctx, std::vector<
                 lua_pop(L, 1);
 
                 ctx.spec->fault_injectors.push_back(std::move(fi));
+            }
+            lua_pop(L, 1);
+        }
+    }
+    lua_pop(L, 1);
+
+    // 7. break_if (array of { "plugin.port", field = "ax", op = ">=", value = 0.5, [offset = N, type = "f32", dump = "path"] })
+    lua_getfield(L, abs_root, "break_if");
+    if (lua_istable(L, -1)) {
+        size_t n = lua_objlen(L, -1);
+        for (size_t i = 1; i <= n; ++i) {
+            lua_rawgeti(L, -1, static_cast<int>(i));
+            if (lua_istable(L, -1)) {
+                BreakIfSpec bp;
+                lua_rawgeti(L, -1, 1);
+                if (lua_isnil(L, -1)) {
+                    lua_pop(L, 1);
+                    lua_getfield(L, -1, "target");
+                }
+                std::string err;
+                if (!parse_endpoint_at(L, -1, bp.src_node, bp.src_port, err)) {
+                    errors.push_back("break_if: " + err);
+                    lua_pop(L, 3);
+                    return false;
+                }
+                lua_pop(L, 1);
+
+                lua_getfield(L, -1, "field");
+                if (lua_isstring(L, -1)) bp.field_name = lua_tostring(L, -1);
+                lua_pop(L, 1);
+
+                lua_getfield(L, -1, "offset");
+                if (lua_isnumber(L, -1)) {
+                    bp.byte_offset = static_cast<size_t>(lua_tointeger(L, -1));
+                    bp.has_explicit_offset = true;
+                }
+                lua_pop(L, 1);
+
+                lua_getfield(L, -1, "type");
+                if (lua_isstring(L, -1)) {
+                    std::string ts = lua_tostring(L, -1);
+                    bp.has_explicit_type = true;
+                    if (ts == "f32") bp.field_type = BreakFieldType::F32;
+                    else if (ts == "f64") bp.field_type = BreakFieldType::F64;
+                    else if (ts == "u32") bp.field_type = BreakFieldType::U32;
+                    else if (ts == "i32") bp.field_type = BreakFieldType::I32;
+                    else if (ts == "u64") bp.field_type = BreakFieldType::U64;
+                    else if (ts == "i64") bp.field_type = BreakFieldType::I64;
+                    else if (ts == "u8")  bp.field_type = BreakFieldType::U8;
+                    else if (ts == "i8")  bp.field_type = BreakFieldType::I8;
+                    else if (ts == "u16") bp.field_type = BreakFieldType::U16;
+                    else if (ts == "i16") bp.field_type = BreakFieldType::I16;
+                    else {
+                        errors.push_back("break_if: unknown field type '" + ts + "'");
+                        lua_pop(L, 3);
+                        return false;
+                    }
+                }
+                lua_pop(L, 1);
+
+                lua_getfield(L, -1, "op");
+                if (lua_isstring(L, -1)) {
+                    std::string op_s = lua_tostring(L, -1);
+                    if (op_s == ">")       bp.op = BreakCompareOp::Gt;
+                    else if (op_s == ">=") bp.op = BreakCompareOp::Ge;
+                    else if (op_s == "<")  bp.op = BreakCompareOp::Lt;
+                    else if (op_s == "<=") bp.op = BreakCompareOp::Le;
+                    else if (op_s == "==") bp.op = BreakCompareOp::Eq;
+                    else if (op_s == "!=") bp.op = BreakCompareOp::Ne;
+                    else {
+                        errors.push_back("break_if: unknown comparison op '" + op_s + "'");
+                        lua_pop(L, 3);
+                        return false;
+                    }
+                }
+                lua_pop(L, 1);
+
+                lua_getfield(L, -1, "value");
+                if (lua_isnumber(L, -1)) {
+                    bp.value = lua_tonumber(L, -1);
+                } else {
+                    errors.push_back("break_if: numeric 'value' is required");
+                    lua_pop(L, 3);
+                    return false;
+                }
+                lua_pop(L, 1);
+
+                lua_getfield(L, -1, "dump");
+                if (lua_isstring(L, -1)) bp.dump_path = lua_tostring(L, -1);
+                lua_pop(L, 1);
+
+                if (bp.field_name.empty() && !bp.has_explicit_offset) {
+                    errors.push_back("break_if: must specify 'field' or explicit 'offset' + 'type'");
+                    lua_pop(L, 2);
+                    return false;
+                }
+
+                ctx.spec->breakpoints.push_back(std::move(bp));
             }
             lua_pop(L, 1);
         }

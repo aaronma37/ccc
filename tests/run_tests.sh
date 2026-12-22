@@ -687,4 +687,62 @@ expect_fail "Sink callback exceeding its own max_host_mb=8 via async bridge is a
 grep -q "\[MEM HARD LIMIT\] Node 'sink'" "$TMP_DIR/out.txt"
 echo "PASS: Memory budget attribution across provides boundaries (including async *_rx bridge) passed!"
 
-echo "PASS: All 18 test groups passed!"
+# ----------------------------------------------------------------------------
+# 19. Live Shadow Mode (Ghost Node) + Shadow Capability Guardrail
+# ----------------------------------------------------------------------------
+echo "[19/20] Testing Live Shadow Mode (Ghost Node) & capability isolation..."
+"$HOST" "$SRC_DIR/examples/shadow_mode/shadow_mode.lua" \
+    --plugin-dir "$PLUGINS" --replay --ticks 5 >"$TMP_DIR/shadow_out.txt"
+grep -q "\[SHADOW\] Ghost node 'ctrl_v2' active" "$TMP_DIR/shadow_out.txt"
+grep -q "SHADOW_DIFF seq=1 live=0.20 shadow=0.20 delta=0.00 OK" "$TMP_DIR/shadow_out.txt"
+grep -q "SHADOW_DIFF seq=3 live=0.60 shadow=0.60 delta=0.00 OK" "$TMP_DIR/shadow_out.txt"
+grep -q "SHADOW_DIFF seq=4 live=0.80 shadow=1.30 delta=0.50 EXCEEDED" "$TMP_DIR/shadow_out.txt"
+# Actuator receives only live v1 (az=0.80 at seq=4, never shadow v2's 1.30)
+grep -q "v1 seq=4 az=0.80" "$TMP_DIR/shadow_out.txt"
+! grep -q "v1 seq=4 az=1.30" "$TMP_DIR/shadow_out.txt"
+
+expect_fail "Shadow/ghost node with CAP_DEVICE_IO rejected at boot" \
+    "$HOST" "$SRC_DIR/tests/bad_systems/shadow_with_io_cap.lua" --plugin-dir "$PLUGINS" --validate-only
+grep -q "Shadow mode violation" "$TMP_DIR/out.txt"
+echo "PASS: Live Shadow Mode (Ghost Node) & capability isolation passed!"
+
+# ----------------------------------------------------------------------------
+# 20. Conditional Wire Breakpoint (break_if)
+# ----------------------------------------------------------------------------
+echo "[20/20] Testing conditional wire breakpoint (break_if)..."
+"$HOST" "$SRC_DIR/examples/diagnostics/break_if.lua" \
+    --plugin-dir "$PLUGINS" --replay --ticks 10 >"$TMP_DIR/break_out.txt"
+grep -q "\[BREAKPOINT\] Triggered on prod.imu_out at tick=4 " "$TMP_DIR/break_out.txt"
+grep -q "ax=0.4000 >= 0.3500" "$TMP_DIR/break_out.txt"
+grep -q "\[BREAKPOINT\] Frozen port payload (" "$TMP_DIR/break_out.txt"
+grep -q "\[BREAKPOINT\] Frozen arena state:" "$TMP_DIR/break_out.txt"
+# Virtual clock froze before cons ran on tick 4 and before ticks 5..10
+grep -q "v1 seq=3 az=9.81" "$TMP_DIR/break_out.txt"
+! grep -q "v1 seq=4 " "$TMP_DIR/break_out.txt"
+! grep -q "v1 seq=5 " "$TMP_DIR/break_out.txt"
+
+# Also verify optional frozen snapshot dump on breakpoint
+cat > "$TMP_DIR/break_dump.lua" <<EOF
+return {
+    threads = {
+        { id = "sim", hz = 50, allow_heap = false, deterministic = true },
+    },
+    plugins = {
+        { id = "prod", plugin = "imu_prod_v1.so", thread = "sim" },
+        { id = "cons", plugin = "imu_cons_v1.so", thread = "sim" },
+    },
+    wires = {
+        { "prod.imu_out", "cons.imu_in" },
+    },
+    break_if = {
+        { "prod.imu_out", field = "seq", op = "==", value = 3, dump = "$TMP_DIR/frozen.snap" },
+    },
+}
+EOF
+"$HOST" "$TMP_DIR/break_dump.lua" --plugin-dir "$PLUGINS" --replay --ticks 10 >"$TMP_DIR/break_dump_out.txt"
+grep -q "\[BREAKPOINT\] Triggered on prod.imu_out at tick=3 " "$TMP_DIR/break_dump_out.txt"
+grep -q "\[BREAKPOINT\] Saved frozen snapshot to $TMP_DIR/frozen.snap" "$TMP_DIR/break_dump_out.txt"
+test -s "$TMP_DIR/frozen.snap"
+echo "PASS: Conditional wire breakpoint (break_if) passed!"
+
+echo "PASS: All 20 test groups passed!"

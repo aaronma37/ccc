@@ -30,6 +30,7 @@ struct NodeSpec {
     uint32_t granted_caps = CCC_CAP_NONE;
     size_t max_host_mb = 16;
     double max_tick_ms = 0.0; // 0 = no deadline watchdog
+    bool shadow = false;      // Live Shadow Mode (Ghost Node): isolated arena, hardware/IO caps forbidden
     std::map<std::string, ConfigValue> config;
 };
 
@@ -58,12 +59,29 @@ struct FaultInjectSpec {
     int freeze_after = 0; // Stop forwarding after N messages (0 = disabled)
 };
 
+enum class BreakFieldType { F32, F64, U32, I32, U64, I64, U8, I8, U16, I16 };
+enum class BreakCompareOp { Gt, Ge, Lt, Le, Eq, Ne };
+
+struct BreakIfSpec {
+    std::string src_node;
+    std::string src_port;
+    std::string field_name;     // POD field name (resolved from embedded IDL schema when offset/type omitted)
+    size_t byte_offset = 0;
+    bool has_explicit_offset = false;
+    BreakFieldType field_type = BreakFieldType::F32;
+    bool has_explicit_type = false;
+    BreakCompareOp op = BreakCompareOp::Gt;
+    double value = 0.0;
+    std::string dump_path;      // Optional frozen arena snapshot output path
+};
+
 struct SystemSpec {
     std::vector<ThreadSpec> threads;
     std::vector<NodeSpec> nodes;
     std::vector<WireSpec> wires;
     std::vector<VersionPolicySpec> version_policies;
     std::vector<FaultInjectSpec> fault_injectors;
+    std::vector<BreakIfSpec> breakpoints;
 };
 
 struct HotReloadSchedule {

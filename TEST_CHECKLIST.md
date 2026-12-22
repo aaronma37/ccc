@@ -65,8 +65,8 @@
 - [x] **Deadline watchdog & atomic fallback wire:** `examples/fault_tolerance/deadline_fallback.lua` stalls `slow_primary` on tick 3, trips `[WATCHDOG]`, and atomically switches downstream to `fast_fallback` (`az=1.00 → 99.00`)
 - [x] **Wire-level fault injection:** `examples/fault_tolerance/fault_inject.lua` (`drop_every = 2`) drops 3/6 packets with zero Layer 3 code changes
 - [x] **Privileged `CAP_WIRE_TAP` recorder:** `examples/diagnostics/wire_tap.lua` (`wire_tap_rec.cpp`) captures all 5 packets with zero Layer 2 contract imports
-- [ ] **Conditional wire breakpoint (`break_if`):** Freeze virtual clock on POD field predicate and dump frozen port/arena state
-- [ ] **Live Shadow Mode (Ghost Node):** Parallel `v1` (live) + `v2` (shadow, unplugged output) + diff node example
+- [x] **Conditional wire breakpoint (`break_if`):** Freeze virtual clock on POD field predicate (schema-resolved or explicit offset/type) and dump frozen port/arena state (`examples/diagnostics/break_if.lua`)
+- [x] **Live Shadow Mode (Ghost Node):** Parallel `v1` (live) + `v2` (`shadow = true`, isolated arena, hardware/IO caps forbidden, unplugged actuator output) + diff node (`examples/shadow_mode/shadow_mode.lua`)
 - [ ] **Two-process arena failover simulation:** `mmap(MAP_FIXED_NOREPLACE)` arena pinning + snapshot stream + replay catch-up across two host processes
 
 ---
