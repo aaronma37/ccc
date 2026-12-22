@@ -43,28 +43,56 @@ The exact same `MEM_STATIC_ONLY` plugins and Layer 4 Lua table run dynamically o
 
 ### The 4-Layer Dependency Graph (Levels 1–4)
 
-Every arrow means **"depends on"** — strictly downward across layers, with **no sideways Layer 3 → Layer 3 or Layer 2 → Layer 2 edges**:
+Every arrow means **"depends on"** — strictly downward across layers, with **no sideways Plugin → Plugin or Contract → Contract edges**:
 
 ```mermaid
+%%{init: {'flowchart': {'rankSpacing': 28, 'nodeSpacing': 18, 'padding': 6}}}%%
 flowchart TB
-    L4["<b>Layer 4:</b> system.lua"]
+    subgraph L4["Layer 4 · Configuration"]
+        direction LR
+        SYS(["system.lua"])
+    end
 
-    P1["<b>Layer 3:</b> sensor.so"]
-    P2["<b>Layer 3:</b> controller.so"]
-    P3["<b>Layer 3:</b> logger.so"]
+    subgraph L3["Layer 3 · Plugin"]
+        direction LR
+        P1["sensor.so"]
+        P2["controller.so"]
+        P3["logger.so"]
+    end
 
-    C1["<b>Layer 2:</b> SensorSvc@v1"]
-    C2["<b>Layer 2:</b> Control@v1"]
-    C3["<b>Layer 2:</b> Imu@v1"]
-    C4["<b>Layer 2:</b> Telemetry@v1"]
+    subgraph L2["Layer 2 · Contract"]
+        direction LR
+        C1["SensorSvc@v1"]
+        C2["Control@v1"]
+        C3["Imu@v1"]
+        C4["Telemetry@v1"]
+    end
 
-    L1["<b>Layer 1:</b> ccc_host · core_api.h · frozen primitives"]
+    subgraph L1["Layer 1 · Foundations"]
+        direction LR
+        CORE(["ccc_host · core_api.h · frozen primitives"])
+    end
 
-    L4 --> P1 & P2 & P3
+    SYS --> P1 & P2 & P3
     P1 --> C1 & C3
     P2 --> C1 & C2
     P3 --> C3 & C4
-    C1 & C2 & C3 & C4 --> L1
+    C1 & C2 & C3 & C4 --> CORE
+
+    classDef l4 fill:#6366f1,stroke:#4f46e5,color:#ffffff,font-weight:bold
+    classDef l3 fill:#0ea5e9,stroke:#0284c7,color:#ffffff,font-weight:bold
+    classDef l2 fill:#10b981,stroke:#059669,color:#ffffff,font-weight:bold
+    classDef l1 fill:#f59e0b,stroke:#d97706,color:#111827,font-weight:bold
+
+    class SYS l4
+    class P1,P2,P3 l3
+    class C1,C2,C3,C4 l2
+    class CORE l1
+
+    style L4 fill:transparent,stroke:#6366f1,stroke-dasharray:4 4
+    style L3 fill:transparent,stroke:#0ea5e9,stroke-dasharray:4 4
+    style L2 fill:transparent,stroke:#10b981,stroke-dasharray:4 4
+    style L1 fill:transparent,stroke:#f59e0b,stroke-dasharray:4 4
 ```
 
 **The Dependency Laws (no sideways or upward edges):**
