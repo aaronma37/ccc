@@ -24,25 +24,23 @@ Operating in the same problem space as ROS, `ccc` enforces zero-coupling binary 
 **Strictly 4 levels. Every dependency points downward. No sideways edges.**
 
 ```mermaid
-%%{init: {'flowchart': {'rankSpacing': 16, 'nodeSpacing': 10, 'padding': 4, 'subGraphTitleMargin': {'top': 2, 'bottom': 2}}}}%%
+%%{init: {'flowchart': {'rankSpacing': 20, 'nodeSpacing': 12, 'padding': 4}}}%%
 flowchart TB
     subgraph L4["Level 4 · Topology"]
         SYS(["system.lua"])
     end
 
     subgraph L3["Level 3 · Plugins (sealed binaries)"]
-        direction LR
         P1["sensor.so"]
         P2["controller.so"]
         P3["logger.so"]
     end
 
-    subgraph L2["Level 2 · Contracts (.idl) & Leaf Libs (.a · not contracts) — no sideways edges"]
-        direction LR
-        C1["SensorSvc@v1 (.idl)"]
-        C2["Control@v1 (.idl)"]
-        F1["filter_math (.a)"]
-        F2["crc_utils (.a)"]
+    subgraph L2["Level 2 · Contracts (.idl) & Leaf Libs (.a)"]
+        C1["SensorSvc@v1"]
+        C2["Control@v1"]
+        F1["filter_math.a"]
+        F2["crc_utils.a"]
     end
 
     subgraph L1["Level 1 · Core Runtime"]
@@ -51,7 +49,7 @@ flowchart TB
 
     SYS --> P1 & P2 & P3
     P1 --> C1 & F1
-    P2 --> C1 & C2 & F1
+    P2 --> C1 & C2
     P3 --> C2 & F2
     C1 & C2 --> CORE
 
