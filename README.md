@@ -23,53 +23,7 @@ Operating in the same problem space as ROS, `ccc` enforces zero-coupling binary 
 
 **Strictly 4 levels. Every dependency points downward. No sideways edges.**
 
-```mermaid
-%%{init: {'flowchart': {'rankSpacing': 20, 'nodeSpacing': 12, 'padding': 4}}}%%
-flowchart TB
-    subgraph L4["Level 4 · Topology"]
-        SYS(["system.lua"])
-    end
-
-    subgraph L3["Level 3 · Plugins (sealed binaries)"]
-        P1["sensor.so"]
-        P2["controller.so"]
-        P3["logger.so"]
-    end
-
-    subgraph L2["Level 2 · Contracts (.idl) & Leaf Libs (.a)"]
-        C1["SensorSvc@v1"]
-        C2["Control@v1"]
-        F1["filter_math.a"]
-        F2["crc_utils.a"]
-    end
-
-    subgraph L1["Level 1 · Core Runtime"]
-        CORE(["ccc_host · core_api.h · frozen primitives"])
-    end
-
-    SYS --> P1 & P2 & P3
-    P1 --> C1 & F1
-    P2 --> C1 & C2
-    P3 --> C2 & F2
-    C1 & C2 --> CORE
-
-    classDef l4 fill:#6366f1,stroke:#4f46e5,color:#ffffff,font-weight:bold
-    classDef l3 fill:#0ea5e9,stroke:#0284c7,color:#ffffff,font-weight:bold
-    classDef l2c fill:#10b981,stroke:#059669,color:#ffffff,font-weight:bold
-    classDef l2l fill:#14b8a6,stroke:#0d9488,color:#ffffff,font-weight:bold
-    classDef l1 fill:#f59e0b,stroke:#d97706,color:#111827,font-weight:bold
-
-    class SYS l4
-    class P1,P2,P3 l3
-    class C1,C2 l2c
-    class F1,F2 l2l
-    class CORE l1
-
-    style L4 fill:transparent,stroke:#6366f1,stroke-dasharray:4 4
-    style L3 fill:transparent,stroke:#0ea5e9,stroke-dasharray:4 4
-    style L2 fill:transparent,stroke:#10b981,stroke-dasharray:4 4
-    style L1 fill:transparent,stroke:#f59e0b,stroke-dasharray:4 4
-```
+![4-Level Dependency Tree](docs/assets/dep_tree.svg)
 
 | Level | Artifact | Can Depend On | Strictly Forbidden | What Gets Pinned |
 |---|---|---|---|---|
@@ -86,13 +40,7 @@ flowchart TB
 
 `ccc` is designed for **multi-repo teams**: independent repos build against `find_package(ccc)` and a shared `contracts.lock`, publishing sealed `.so` binaries—never headers.
 
-```mermaid
-flowchart LR
-    A["<b>1. Contract Lock</b><br/><code>ccc_idl --lock</code><br/>Pins AST SHA-256"] -->
-    B["<b>2. Build &amp; Verify</b><br/><code>--verify-leaf</code><br/>Hidden symbols + <code>.ccc_meta</code>"] -->
-    C["<b>3. Topology CI Gate</b><br/><code>--validate-only</code><br/><code>--sign-plugin</code> (Ed25519)"] -->
-    D["<b>4. Target Boot</b><br/><code>--verify-sig-key</code><br/>ELF gate → <code>--seccomp</code>"]
-```
+![CI & Pinning Pipeline](docs/assets/ci_pipeline.svg)
 
 | Stage | Pinned Artifact | Mechanical Enforcement |
 |---|---|---|
@@ -173,16 +121,7 @@ return {
 }
 ```
 
-```mermaid
-flowchart LR
-    subgraph RT["control_rt (deterministic · no heap)"]
-        L["control_loop"] -->|"C vtable"| S["sensor / ctrl / actuator"]
-    end
-    subgraph BG["telemetry_bg"]
-        LOG["telemetry_logger"]
-    end
-    L ==>|"auto-generated SPSC bridge"| LOG
-```
+![Same-Thread Vtables vs Cross-Thread SPSC Bridge](docs/assets/thread_bridge.svg)
 
 ---
 

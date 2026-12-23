@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 100" width="760" height="100" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#6e7681"/>
+    </marker>
+    <marker id="arrow-bridge" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#10b981"/>
+    </marker>
+  </defs>
+
+  <!-- control_rt thread -->
+  <rect x="14" y="10" width="420" height="80" rx="8" fill="#0ea5e9" fill-opacity="0.07" stroke="#0ea5e9" stroke-width="1.5" stroke-dasharray="5 4"/>
+  <text x="26" y="27" font-size="11" font-weight="700" fill="#0284c7" letter-spacing="0.3">control_rt · deterministic · no heap</text>
+
+  <rect x="28" y="42" width="122" height="32" rx="6" fill="#0284c7"/>
+  <text x="89" y="62" font-size="12" font-weight="700" fill="#ffffff" text-anchor="middle">control_loop</text>
+
+  <line x1="150" y1="58" x2="226" y2="58" stroke="#6e7681" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <text x="188" y="51" font-size="10.5" fill="#6e7681" text-anchor="middle">C vtable</text>
+
+  <rect x="232" y="42" width="186" height="32" rx="6" fill="#0284c7"/>
+  <text x="325" y="62" font-size="12" font-weight="700" fill="#ffffff" text-anchor="middle">sensor / ctrl / actuator</text>
+
+  <!-- Cross-thread bridge -->
+  <line x1="434" y1="58" x2="556" y2="58" stroke="#10b981" stroke-width="2.5" marker-end="url(#arrow-bridge)"/>
+  <text x="495" y="47" font-size="11" font-weight="700" fill="#059669" text-anchor="middle">SPSC bridge</text>
+  <text x="495" y="74" font-size="10.5" font-style="italic" fill="#6e7681" text-anchor="middle">auto-generated</text>
+
+  <!-- telemetry_bg thread -->
+  <rect x="564" y="10" width="182" height="80" rx="8" fill="#6366f1" fill-opacity="0.07" stroke="#6366f1" stroke-width="1.5" stroke-dasharray="5 4"/>
+  <text x="576" y="27" font-size="11" font-weight="700" fill="#6366f1" letter-spacing="0.3">telemetry_bg</text>
+
+  <rect x="582" y="42" width="146" height="32" rx="6" fill="#6366f1"/>
+  <text x="655" y="62" font-size="12" font-weight="700" fill="#ffffff" text-anchor="middle">telemetry_logger</text>
+</svg>
