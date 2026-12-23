@@ -1,8 +1,8 @@
 # ccc
 
-**A ~630 KB strict 4-layer plugin runtime and build/boot gatekeeper for real-time robotics and embedded systems.**
+**A strict 4-layer plugin runtime and build/boot gatekeeper—built as a foundation for an ecosystem of composable robotics and embedded plugins.**
 
-Zero-coupling binary isolation, deterministic replay, and capability confinement across **Linux (`dlopen(RTLD_LOCAL)`)** and **static MCU RTOS firmware (FreeRTOS / Zephyr)** — from a single declarative Lua table.
+Operating in the same problem space as ROS, `ccc` enforces zero-coupling binary isolation, deterministic replay, and capability confinement across **Linux (`dlopen(RTLD_LOCAL)`)** and **static MCU RTOS firmware (FreeRTOS / Zephyr)**—all wired from a single declarative Lua table.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![C99 / C++20](https://img.shields.io/badge/std-C99%20%7C%20C%2B%2B20-lightgrey.svg)](#quick-start)
@@ -12,7 +12,7 @@ Zero-coupling binary isolation, deterministic replay, and capability confinement
 
 ## Philosophy
 
-1. **Functional Interfaces Over Pub/Sub:** Most plugins are passive services with no `tick()` loop. Same-thread plugins call each other via **~1–2 ns C-ABI vtables** (`ccc::provides` / `ccc::uses`). Message queues exist *only* at explicit cross-thread boundaries via auto-generated SPSC bridges.
+1. **Functional Interfaces Over Pub/Sub:** Most plugins are passive services with no `tick()` loop. Same-thread plugins call each other via **direct C-ABI vtables** (`ccc::provides` / `ccc::uses`). Message queues exist *only* at explicit cross-thread boundaries via auto-generated SPSC bridges.
 2. **Zero Transitive Coupling:** Plugins never link against each other and expose zero public headers—only a single C symbol (`plugin_describe`). Contracts never import other contracts. Conflicting library versions coexist on the same thread without colliding.
 3. **Mechanical Gatekeepers, Not Conventions:** Memory tiers, determinism, ABI hashes, and OS capabilities are enforced by build macros, a pre-`dlopen` ELF verifier, and per-thread Linux `seccomp-bpf`—before a single plugin instruction runs.
 4. **One Topology, Linux to MCU:** The same `MEM_STATIC_ONLY` plugins and Lua table run via `dlopen` on Linux or compile into `ld -r`/`objcopy`-sealed `.o` objects + static C99 for **Baremetal, FreeRTOS, or Zephyr** (zero `dlopen`, zero Lua, zero heap).
@@ -24,10 +24,9 @@ Zero-coupling binary isolation, deterministic replay, and capability confinement
 **Strictly 4 levels. Every dependency points downward. No sideways edges.**
 
 ```mermaid
-%%{init: {'flowchart': {'rankSpacing': 28, 'nodeSpacing': 18, 'padding': 6}}}%%
+%%{init: {'flowchart': {'rankSpacing': 16, 'nodeSpacing': 10, 'padding': 4, 'subGraphTitleMargin': {'top': 2, 'bottom': 2}}}}%%
 flowchart TB
-    subgraph L4["Level 4 · System Topology"]
-        direction LR
+    subgraph L4["Level 4 · Topology"]
         SYS(["system.lua"])
     end
 
@@ -38,31 +37,23 @@ flowchart TB
         P3["logger.so"]
     end
 
-    subgraph L2["Level 2 · Flat Shared Building Blocks (no sideways edges)"]
+    subgraph L2["Level 2 · Contracts (.idl) & Leaf Libs (.a · not contracts) — no sideways edges"]
         direction LR
-        subgraph L2C["Contracts (.idl)"]
-            direction LR
-            C1["SensorSvc@v1"]
-            C2["Control@v1"]
-            C3["Imu@v1"]
-        end
-        subgraph L2L["Leaf Libs (.a · not contracts)"]
-            direction LR
-            F1["filter_math.a"]
-            F2["crc_utils.a"]
-        end
+        C1["SensorSvc@v1 (.idl)"]
+        C2["Control@v1 (.idl)"]
+        F1["filter_math (.a)"]
+        F2["crc_utils (.a)"]
     end
 
     subgraph L1["Level 1 · Core Runtime"]
-        direction LR
         CORE(["ccc_host · core_api.h · frozen primitives"])
     end
 
     SYS --> P1 & P2 & P3
-    P1 --> C1 & C3 & F1
+    P1 --> C1 & F1
     P2 --> C1 & C2 & F1
-    P3 --> C3 & F2
-    C1 & C2 & C3 --> CORE
+    P3 --> C2 & F2
+    C1 & C2 --> CORE
 
     classDef l4 fill:#6366f1,stroke:#4f46e5,color:#ffffff,font-weight:bold
     classDef l3 fill:#0ea5e9,stroke:#0284c7,color:#ffffff,font-weight:bold
@@ -72,15 +63,13 @@ flowchart TB
 
     class SYS l4
     class P1,P2,P3 l3
-    class C1,C2,C3 l2c
+    class C1,C2 l2c
     class F1,F2 l2l
     class CORE l1
 
     style L4 fill:transparent,stroke:#6366f1,stroke-dasharray:4 4
     style L3 fill:transparent,stroke:#0ea5e9,stroke-dasharray:4 4
     style L2 fill:transparent,stroke:#10b981,stroke-dasharray:4 4
-    style L2C fill:transparent,stroke:#10b981,stroke-dasharray:2 2
-    style L2L fill:transparent,stroke:#14b8a6,stroke-dasharray:2 2
     style L1 fill:transparent,stroke:#f59e0b,stroke-dasharray:4 4
 ```
 
@@ -189,7 +178,7 @@ return {
 ```mermaid
 flowchart LR
     subgraph RT["control_rt (deterministic · no heap)"]
-        L["control_loop"] -->|"~1-2 ns vtable"| S["sensor / ctrl / actuator"]
+        L["control_loop"] -->|"C vtable"| S["sensor / ctrl / actuator"]
     end
     subgraph BG["telemetry_bg"]
         LOG["telemetry_logger"]
@@ -273,7 +262,7 @@ ccc_add_plugin(ping_node SOURCES src/ping_node.cpp CONTRACTS ping)
 
 | Dimension | **ccc** | **ROS 2** | **F Prime (`F'` / FPP)** | **AUTOSAR (Classic / Adaptive)** |
 |---|---|---|---|---|
-| **Core Mental Model** | Functional C-ABI interfaces (`~1–2 ns` vtables) + explicit cross-thread SPSC bridges | Distributed pub/sub DDS nodes (opt-in intra-process) | Typed component ports (`passive` / `queued` / `active`) via FPP | Standardized ECU components + generated RTE |
+| **Core Mental Model** | Functional C-ABI interfaces (direct vtables) + explicit cross-thread SPSC bridges | Distributed pub/sub DDS nodes (opt-in intra-process) | Typed component ports (`passive` / `queued` / `active`) via FPP | Standardized ECU components + generated RTE |
 | **Binary & Dep Isolation** | Strict: zero public headers, zero plugin-to-plugin linking, flat zero-import IDL, hidden static libs | Header & shared-library coupling across workspace | Single statically linked C++ flight binary | Heavy vendor tooling; strict RTE boundaries |
 | **Pre-Load Gatekeeper** | Pre-`dlopen` ELF/ABI/`UND`/Ed25519 verifier + per-thread `seccomp-bpf` | None built-in (relies on OS/containers) | Static compile-time checks (no dynamic plugins) | Vendor safety-qualified toolchains & OS partitions |
 | **Replay & Simulation** | Faster-than-real-time virtual-clock `--replay`, Boundary Replay, zero-ser arena save/load, `--rewind`, `.blackbox` | `rosbag2` record/playback (`/clock`) | Ground-system (GDS) telemetry & commanding | External HIL / trace tooling |
